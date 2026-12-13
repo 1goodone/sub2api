@@ -170,6 +170,7 @@ func TestCampaignLifecycle(t *testing.T) {
 	durable := repo.(service.DurableUsageBillingRepository)
 	cmd := service.UsageBillingCommand{RequestID: "staged", APIKeyID: key, UserID: owner, AccountID: acc, AccountType: "oauth", Model: act.Rules.Model, CardModel: act.Rules.Model, CardTokenCost: 4, BalanceCost: 6, APIKeyQuotaCost: 6}
 	usage := service.UsageLog{RequestID: cmd.RequestID, UserID: owner, APIKeyID: key, AccountID: acc, Model: cmd.Model, InputTokens: 10, ActualCost: 6, TotalCost: 6, CreatedAt: time.Now().UTC()}
+	usage.RateMultiplier = 1
 	for i := 0; i < 2; i++ {
 		require.NoError(t, durable.StageUsageBilling(ctx, &cmd, &usage))
 		r, err := durable.ApplyStagedUsageBilling(ctx, service.UsageBillingEventKey{RequestID: cmd.RequestID, APIKeyID: key})
@@ -182,6 +183,14 @@ func TestCampaignLifecycle(t *testing.T) {
 	check("SELECT used FROM model_cards WHERE id=$1", second, 2)
 	check("SELECT balance FROM users WHERE id=$1", owner, 71)
 	check("SELECT quota_used FROM api_keys WHERE id=$1", key, 29)
+	logs := repository.NewUsageLogRepository(nil, db)
+	detail, err := logs.GetByID(ctx, id("SELECT id FROM usage_logs WHERE request_id='staged' AND api_key_id=$1", key))
+	require.NoError(t, err)
+	require.Equal(t, &service.ModelCardDiscount{PayPercent: 50, Saved: 2}, detail.ModelCardDiscount)
+	historyRows, _, err := logs.ListByAPIKeyAndTimeRange(ctx, key, usage.CreatedAt.Add(-time.Minute), usage.CreatedAt.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, historyRows, 1)
+	require.Equal(t, detail.ModelCardDiscount, historyRows[0].ModelCardDiscount)
 
 	// Automatic qualification: paused orders never leak into a later sum.
 	act.Rules.QQ = false

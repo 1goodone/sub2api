@@ -8,6 +8,43 @@ const closeMoney = (a: number, b: number) => Math.abs(a - b) <= 5.00001e-9 + Mat
 const close = (a: number, b: number) => Math.abs(a - b) <= 1e-10 + Math.abs(b) * 1e-12
 
 export function customerCostSnapshot(row: UsageLog | null): CustomerCostDetails | null {
+  const card = row?.model_card_discount
+  if (!row || !card) return originalSnapshot(row)
+  if (!Number.isInteger(card.pay_percent) || card.pay_percent < 1 || card.pay_percent > 99 ||
+      !Number.isFinite(card.saved) || card.saved <= 0 || row.actual_cost <= 0) return null
+
+  // Validate Free Fast against the charge *before* applying the card.
+  // A regular token quote is already present in the cost columns.
+  const original = row.actual_cost + card.saved
+  const base = row.customer_cost_details
+    ? originalSnapshot({ ...row, actual_cost: original })
+    : regularCardQuote(row, original)
+  if (!base || base.probe_penalty || base.multiplier <= 0) return null
+
+  // The ledger truncates the saving to 8 decimals. Keep the exact unit
+  // price for full discounts; only prorate the last capped request.
+  const expected = Math.floor(Math.round(original * 1e8) * (100 - card.pay_percent) / 100) / 1e8
+  if (card.saved > expected + 1e-10) return null
+  const factor = close(card.saved, expected) ? card.pay_percent / 100 : row.actual_cost / original
+  const detail = { ...base, total_cost: base.total_cost * factor, actual_cost: row.actual_cost }
+  for (const key of components) detail[key] *= factor
+  detail.cache_cost_details = base.cache_cost_details?.map(line => ({ ...line, unit_price: line.unit_price * factor }))
+  return detail
+}
+
+function regularCardQuote(row: UsageLog, original: number): CustomerCostDetails | null {
+  if (row.billing_mode && row.billing_mode !== 'token') return null
+  const sum = components.reduce((total, key) => total + (row[key] ?? 0), 0)
+  if (Math.abs(sum - row.total_cost) > 5e-10 || !closeMoney(row.total_cost * row.rate_multiplier, original)) return null
+  return {
+    version: 1, free_fast: false, multiplier: row.rate_multiplier, actual_cost: original,
+    total_cost: row.total_cost, input_cost: row.input_cost, output_cost: row.output_cost,
+    cache_creation_cost: row.cache_creation_cost, cache_read_cost: row.cache_read_cost,
+    image_input_cost: row.image_input_cost ?? 0, image_output_cost: row.image_output_cost ?? 0,
+  }
+}
+
+function originalSnapshot(row: UsageLog | null): CustomerCostDetails | null {
   const detail = row?.customer_cost_details
   if (row && detail?.version === 4 && detail.probe_penalty) {
     const penalty = detail.probe_penalty
@@ -30,6 +67,7 @@ export function customerCostSnapshot(row: UsageLog | null): CustomerCostDetails 
 // Mixed modalities, per-request prices and additive fees can legitimately use
 // different rates: retain their recorded display when no snapshot exists.
 export function customerCostsUnknown(row: UsageLog | null): boolean {
+  if (row?.model_card_discount) return !customerCostSnapshot(row)
   if (!row || !['priority', 'fast', 'ultrafast'].includes(row.service_tier ?? '') || customerCostSnapshot(row)) return false
   if (row.customer_cost_details) return true
   if (row.billing_mode && row.billing_mode !== 'token') return false
@@ -70,5 +108,12 @@ export function customerCachePrices(row: UsageLog | null): Array<Omit<CustomerCa
     add('write_5m', row.cache_creation_5m_tokens); add('write_1h', row.cache_creation_1h_tokens)
   } else { add('write', row.cache_creation_tokens) }
   add('read', row.cache_read_tokens)
+  if (detail && row.model_card_discount) {
+    // Only a single homogeneous price can be recovered from a subtotal.
+    const writes = lines.filter(line => line.kind.startsWith('write'))
+    if (writes.length === 1) writes[0].unit_price = detail.cache_creation_cost / writes[0].tokens
+    const read = lines.find(line => line.kind === 'read')
+    if (read && !row.image_input_tokens) read.unit_price = detail.cache_read_cost / read.tokens
+  }
   return lines
 }

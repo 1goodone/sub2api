@@ -758,6 +758,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		QueueWaitMs:               l.QueueWaitMs,
 		QueueTiming:               l.QueueTiming,
 		ContentTiming:             l.ContentTiming,
+		ModelCardDiscount:         l.ModelCardDiscount,
 		CustomerCostDetails:       l.CustomerCostDetails,
 		ImageCount:                l.ImageCount,
 		ImageSize:                 l.ImageSize,

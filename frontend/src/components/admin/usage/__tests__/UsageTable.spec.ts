@@ -28,7 +28,7 @@ import { observerUsageContext } from '../observerUsageContext'
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
 import UsageTable from '../UsageTable.vue'
-import { freeFastCustomerCostFixture } from './fixtures/freeFastCustomerCost'
+import { freeFastCachePriceFixture, freeFastCustomerCostFixture } from './fixtures/freeFastCustomerCost'
 import enDashboard from '@/i18n/locales/en/dashboard'
 import zhDashboard from '@/i18n/locales/zh/dashboard'
 import enTiming from '@/i18n/locales/en/requestTiming'
@@ -1534,6 +1534,45 @@ describe('Free Fast screenshot arithmetic and history', () => {
     await nextTick()
     return wrapper
   }
+
+  it.each([true, false])('shows half-price Fast components and unchanged account billing, admin=%s', async (admin) => {
+    const wrapper = await openCost({
+      ...freeFastCachePriceFixture,
+      input_tokens: 5744, output_tokens: 59, cache_creation_tokens: 0, cache_creation_30m_tokens: 0, cache_read_tokens: 85248,
+      input_cost: 0.091904, output_cost: 0.00472, cache_creation_cost: 0, cache_read_cost: 0.0681984,
+      total_cost: 0.1648224, rate_multiplier: 0.15, actual_cost: 0.00618084,
+      model_card_discount: { pay_percent: 50, saved: 0.00618084 },
+      customer_cost_details: {
+        ...freeFastCachePriceFixture.customer_cost_details,
+        input_cost: 0.045952, output_cost: 0.00236, cache_creation_cost: 0, cache_read_cost: 0.0340992,
+        total_cost: 0.0824112, multiplier: 0.15, actual_cost: 0.01236168,
+        cache_cost_details: [{ kind: 'read', tokens: 85248, unit_price: 0.0000004 }],
+      },
+    }, admin)
+    try {
+      const text = wrapper.get('[role="tooltip"]').text()
+      for (const amount of ['$4.0000','$20.0000','$0.2000','$0.02297600','$0.00118000','$0.01704960','$0.04120560','0.15x','$0.00618084']) expect(text).toContain(amount)
+      expect(text.includes('$0.16482240')).toBe(admin)
+    } finally { wrapper.unmount() }
+  })
+
+  it.each([
+    [24.1, 24.1, '$4.0000', '$20.0000', '$0.1000'],
+    [12.05, 36.15, '$6.0000', '$30.0000', '$0.1500'],
+  ] as const)('shows actual token unit prices with a saving of %s', async (saved, charged, input, output, cache) => {
+    const wrapper = await openCost({
+      ...freeFastCustomerCostFixture, customer_cost_details: null, service_tier: 'default', rate_multiplier: 1,
+      input_tokens: 1000000, output_tokens: 1000000, cache_read_tokens: 1000000,
+      cache_creation_tokens: 0, cache_creation_30m_tokens: 0, cache_creation_cost: 0,
+      input_cost: 8, output_cost: 40, cache_read_cost: 0.2, total_cost: 48.2, actual_cost: charged,
+      model_card_discount: { pay_percent: 50, saved },
+    })
+    try {
+      const text = wrapper.get('[role="tooltip"]').text()
+      for (const price of [input, output, cache]) expect(text).toContain(price)
+      expect(wrapper.get('[data-testid="cache-unit-read"]').text()).toContain(cache)
+    } finally { wrapper.unmount() }
+  })
 
   it.each([true, false])('preserves the exact pre-rate cache components, admin=%s', async (admin) => {
     const wrapper = await openCost({ ...freeFastCustomerCostFixture }, admin)

@@ -550,8 +550,12 @@
             <span class="font-semibold text-blue-400">{{ formatMultiplier(customerSnapshot?.multiplier ?? tooltipData?.rate_multiplier ?? 1) }}x</span>
           </div>
           <div class="flex items-center justify-between gap-6">
-            <span class="text-gray-400">{{ t('usage.original') }}</span>
+            <span class="text-gray-400">{{ t(tooltipData?.model_card_discount ? 'usage.discountedSubtotal' : 'usage.original') }}</span>
             <span class="font-medium text-white">{{ customerCostsUnavailable ? '—' : '$' + (customerSnapshot?.total_cost ?? tooltipData?.total_cost ?? 0).toFixed(8) }}</span>
+          </div>
+          <div v-if="tooltipData?.model_card_discount" class="flex items-center justify-between gap-6">
+            <span class="text-gray-400">{{ t('usage.modelCardSavings') }}</span>
+            <span class="font-medium text-emerald-300">${{ tooltipData.model_card_discount.saved.toFixed(8) }}</span>
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.userBilled') }}</span>

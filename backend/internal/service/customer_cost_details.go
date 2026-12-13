@@ -5,6 +5,11 @@ import (
 	"slices"
 )
 
+type ModelCardDiscount struct {
+	PayPercent int     `json:"pay_percent"`
+	Saved      float64 `json:"saved"`
+}
+
 // CustomerCostDetails is display-only, immutable request-time evidence. Costs
 // are Standard components before the customer rate; upstream UsageLog monetary
 // fields and the billing command remain authoritative and unchanged.

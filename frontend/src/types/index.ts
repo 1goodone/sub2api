@@ -2166,6 +2166,7 @@ export interface CustomerCostDetails {
 }
 
 export interface UsageLog {
+  model_card_discount?: { pay_percent: number; saved: number } | null
   customer_cost_details?: CustomerCostDetails | null
   id: number
   user_id: number

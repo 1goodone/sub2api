@@ -461,6 +461,8 @@ export default {
     actualCost: '实际',
     accountCost: '成本',
     userBilled: '用户扣费',
+    discountedSubtotal: '折后小计',
+    modelCardSavings: '模型卡已省',
     accountBilled: '账号计费',
     resetNow: '现在',
     resetPending: '待刷新',

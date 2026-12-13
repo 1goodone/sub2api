@@ -17,6 +17,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, queue_wait_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, upstream_request_id, session_id, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, created_at, queue_timing, platform, customer_cost_details"
@@ -48,7 +49,14 @@ func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *servic
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	return log, nil
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	page := []service.UsageLog{*log}
+	if err = r.loadModelCardDiscounts(ctx, page); err != nil {
+		return nil, err
+	}
+	return &page[0], nil
 }
 
 func (r *usageLogRepository) ListByUser(ctx context.Context, userID int64, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
@@ -270,7 +278,58 @@ func (r *usageLogRepository) queryUsageLogs(ctx context.Context, query string, a
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	if err = r.loadModelCardDiscounts(ctx, logs); err != nil {
+		return nil, err
+	}
 	return logs, nil
+}
+
+// The customer's quote is captured before the card is consumed. Join to the
+// immutable charge, not the card currently active on the user's account.
+// Ordinary pages with no reduced charges need no extra query.
+func (r *usageLogRepository) loadModelCardDiscounts(ctx context.Context, logs []service.UsageLog) error {
+	var keys []int64
+	var requests []string
+	var indices []int
+	for i := range logs {
+		log := &logs[i]
+		if log.RequestID == "" || log.SubscriptionID != nil || log.ActualCost <= 0 {
+			continue
+		}
+		quoted := log.TotalCost * log.RateMultiplier
+		if d := log.CustomerCostDetails; d != nil {
+			quoted = d.ActualCost
+		}
+		if quoted-log.ActualCost < 0.5e-8 {
+			continue
+		}
+		keys = append(keys, log.APIKeyID)
+		requests = append(requests, log.RequestID)
+		indices = append(indices, i)
+	}
+	if len(indices) == 0 {
+		return nil
+	}
+	rows, err := r.sql.QueryContext(ctx, `SELECT pos,c.user_id,c.pay_percent,h.saved
+ FROM unnest($1::bigint[],$2::text[]) WITH ORDINALITY AS k(api_key_id,request_id,pos)
+ JOIN model_card_charges h USING(api_key_id,request_id)
+ JOIN model_cards c ON c.id=h.card_id`, pq.Array(keys), pq.Array(requests))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pos int
+		var owner int64
+		var d service.ModelCardDiscount
+		if err := rows.Scan(&pos, &owner, &d.PayPercent, &d.Saved); err != nil {
+			return err
+		}
+		if log := &logs[indices[pos-1]]; log.UserID == owner {
+			log.ModelCardDiscount = &d
+		}
+	}
+	return rows.Err()
 }
 
 func (r *usageLogRepository) hydrateUsageLogAssociations(ctx context.Context, logs []service.UsageLog) error {

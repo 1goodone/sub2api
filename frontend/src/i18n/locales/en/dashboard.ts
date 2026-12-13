@@ -456,6 +456,8 @@ export default {
     actualCost: 'Actual',
     accountCost: 'Cost',
     userBilled: 'User billed',
+    discountedSubtotal: 'Discounted subtotal',
+    modelCardSavings: 'Card savings',
     accountBilled: 'Account billed',
     resetNow: 'Now',
     resetPending: 'Pending refresh',
