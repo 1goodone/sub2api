@@ -5,7 +5,7 @@
 # Copy this file to /etc/sub2api/config.yaml and modify as needed
 # 复制此文件到 /etc/sub2api/config.yaml 并根据需要修改
 #
-# Documentation / 文档: https://github.com/Wei-Shaw/sub2api
+# Documentation / 文档: https://github.com/Even1997/sub2api
 
 # Process role: full retains global background jobs (default); gateway serves
 # request traffic without starting singleton background harvesters.

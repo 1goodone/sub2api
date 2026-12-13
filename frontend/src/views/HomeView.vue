@@ -530,6 +530,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { GITHUB_URL as githubUrl } from '@/constants/repository'
 import SplitText from '@/components/home/SplitText.vue'
 import CursorAura from '@/components/home/CursorAura.vue'
 import { vMagnetic, vTilt } from '@/components/home/directives'
@@ -560,7 +561,6 @@ const compactHomeEnabled = computed(() => appStore.cachedPublicSettings?.compact
 const isHomeContentUrl = computed(() => /^https?:\/\//.test(homeContent.value.trim()))
 const isDark = useDark({ storageKey: 'theme' })
 const toggleTheme = useToggle(isDark)
-const githubUrl = 'https://github.com/Wei-Shaw/sub2api'
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 const dashboardPath = computed(() => authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
 const registrationEnabled = computed(() => appStore.cachedPublicSettings?.registration_enabled === true)
