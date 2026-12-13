@@ -5,7 +5,11 @@
     </div>
     <div class="mt-4 flex flex-wrap items-baseline gap-2">
       <strong class="text-5xl font-semibold text-teal-200">{{ spec.pay_percent / 10 }}</strong> 折
-      <span class="ml-2">{{ spec.hours }} 小时</span>
+      <span class="ml-2">{{
+        spec.activated_at && spec.ends_at
+          ? durationLabel(Math.round((Date.parse(spec.ends_at) - Date.parse(spec.activated_at)) / 1000))
+          : spec.hours + ' 小时'
+      }}</span>
     </div>
     <div class="mt-2 break-all font-mono text-base">{{ spec.model || '请选择计费模型' }}</div>
     <div
@@ -17,8 +21,11 @@
   </article>
 </template>
 <script setup lang="ts">
-import { usd, type CardSpec } from '@/api/campaigns'
-defineProps<{ spec: CardSpec; validity: string }>()
+import { usd, durationLabel, type CardSpec } from '@/api/campaigns'
+defineProps<{
+  spec: CardSpec & { activated_at?: string | null; ends_at?: string | null }
+  validity: string
+}>()
 </script>
 <style scoped>
 .model-ticket {

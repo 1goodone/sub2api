@@ -19,6 +19,53 @@ type stagedBillingRow struct {
 	state     string
 }
 
+// Only new wallet charges participate. Preserve batch order without a round trip per request.
+func applyBatchRewards(ctx context.Context, tx *sql.Tx, user int64, pending []*stagedBillingRow, applied []bool, outcomes []batchCommandOutcome) error {
+	type charge struct {
+		Idx            int
+		KeyID          int64
+		Req, Model     string
+		Tokens, Amount float64
+		Observed       time.Time
+	}
+	var charges []charge
+	for i, row := range pending {
+		e := &row.recovered.Event
+		cmd := &e.Command
+		if applied[i] && walletUsage(cmd) {
+			charges = append(charges, charge{i, cmd.APIKeyID, cmd.RequestID, cmd.CardModel, cmd.CardTokenCost, cmd.BalanceCost, e.Usage.CreatedAt})
+		}
+	}
+	if len(charges) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(charges)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT "Idx", settle_model_rewards($1,"KeyID","Req","Model","Tokens","Amount","Observed")
+		FROM jsonb_to_recordset($2::jsonb) AS x("Idx" int,"KeyID" bigint,"Req" text,"Model" text,
+			"Tokens" numeric,"Amount" numeric,"Observed" timestamptz) ORDER BY "Idx"`, user, string(raw))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i int
+		var saved float64
+		if err := rows.Scan(&i, &saved); err != nil {
+			return err
+		}
+		if saved > 0 {
+			e := &pending[i].recovered.Event
+			outcomes[i].Result.CardSaved = saved
+			applyCardSaving(&e.Command, saved)
+			e.Usage.ActualCost = e.Command.BalanceCost
+		}
+	}
+	return rows.Err()
+}
+
 // All durable state transitions and the aggregated monetary effects commit in
 // one transaction. Existing upstream batch helpers retain decimal arithmetic,
 // sorted row locks, and each request's post-charge balance/quota result.
@@ -97,6 +144,9 @@ func (r *usageBillingRepository) applyStagedUsageBillingBatch(ctx context.Contex
 			}
 			if exists {
 				return nil, service.ErrUsageBillingRequestConflict
+			}
+			if err := applyBatchRewards(ctx, tx, user, pending, applied, outcomes); err != nil {
+				return nil, err
 			}
 			if err := r.applyStagedBatchEffects(ctx, tx, user, cmds, applied, outcomes); err != nil {
 				return nil, err

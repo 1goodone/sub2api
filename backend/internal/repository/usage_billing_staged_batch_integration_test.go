@@ -32,6 +32,39 @@ func stageBillingBatchFixture(t *testing.T, repo *usageBillingRepository, cmd se
 	return keys
 }
 
+func TestStagedBillingBatchSpendRewards(t *testing.T) {
+	ctx := context.Background()
+	repo, cmd, usage, _ := durableBillingFixture(t)
+	cmd.CardModel, cmd.CardTokenCost = usage.Model, 0.1
+	_, err := repo.db.Exec(`INSERT INTO spend_campaigns(name,model,starts_at,ends_at,period_days,tiers,enabled,locked)
+		VALUES('batch',$1,now()-interval '1 hour',now()+interval '1 hour',1,
+		'[{"amount":0.2,"seconds":600,"cap":0.1,"pay_percent":50}]',true,true)`, cmd.CardModel)
+	require.NoError(t, err)
+	keys := stageBillingBatchFixture(t, repo, cmd, usage, 3)
+	owner := strconv.FormatInt(cmd.UserID, 10)
+	out, err := repo.applyStagedUsageBillingBatch(ctx, owner, keys)
+	require.NoError(t, err)
+	for _, r := range out {
+		require.Zero(t, r.Result.CardSaved)
+	}
+	usage.CreatedAt = time.Now().UTC()
+	keys = stageBillingBatchFixture(t, repo, cmd, usage, 4)
+	out, err = repo.applyStagedUsageBillingBatch(ctx, owner, keys)
+	require.NoError(t, err)
+	for i, saved := range []float64{0.05, 0.05, 0, 0} {
+		require.Equal(t, saved, out[i].Result.CardSaved)
+		require.InDelta(t, 0.1-saved, out[i].Event.Usage.ActualCost, 1e-8)
+	}
+	_, err = repo.applyStagedUsageBillingBatch(ctx, owner, keys)
+	require.NoError(t, err)
+	var charged, spent, logged float64
+	require.NoError(t, repo.db.QueryRow(`SELECT 100-balance,(SELECT sum(spent) FROM spend_progress WHERE user_id=$1),
+	 (SELECT sum(actual_cost) FROM usage_logs WHERE user_id=$1) FROM users WHERE id=$1`, cmd.UserID).Scan(&charged, &spent, &logged))
+	require.Equal(t, 0.6, charged)
+	require.Equal(t, charged, spent)
+	require.Equal(t, charged, logged)
+}
+
 func TestStagedBillingBatchAggregatesWalletAndKeyAndReplay(t *testing.T) {
 	ctx := context.Background()
 	repo, cmd, usage, _ := durableBillingFixture(t)

@@ -55,6 +55,7 @@ export interface Report {
   saved: number
 }
 export interface ModelCard extends CardSpec {
+  spend_id?: number | null
   manual_spec?: CardTerms | null
   id: number
   user_id: number
@@ -68,6 +69,37 @@ export interface ModelCard extends CardSpec {
   ends_at: string | null
   revoked: boolean
   used: number
+}
+export interface SpendTier {
+  amount: number
+  pay_percent: number
+  seconds: number
+  cap: number
+}
+export interface SpendOffer {
+  id: number
+  name: string
+  model: string
+  starts_at: string
+  ends_at: string
+  period_days: number
+  tiers: SpendTier[]
+}
+export interface SpendProgress extends SpendOffer {
+  resets_at: string
+  spent: number
+}
+export interface SpendCampaign extends SpendOffer {
+  enabled: boolean
+  locked: boolean
+  version: number
+  issued: number
+  saved: number
+}
+export function durationLabel(seconds: number) {
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
 }
 export interface UserCampaign extends Pick<Campaign, 'id' | 'rules' | 'enabled'> {
   code?: string
@@ -96,8 +128,20 @@ export const campaignAPI = {
     return { ...emptyCampaignAdmin(), ...data }
   },
   async user() {
-    return (await apiClient.get<{ now: string; events: UserCampaign[]; cards: ModelCard[] }>('/campaigns'))
-      .data
+    return (
+      await apiClient.get<{
+        now: string
+        events: UserCampaign[]
+        cards: ModelCard[]
+        spend?: SpendProgress[]
+      }>('/campaigns')
+    ).data
+  },
+  async spend() {
+    return (await apiClient.get<SpendCampaign[]>('/admin/campaigns/spend')).data
+  },
+  async saveSpend(data: SpendCampaign) {
+    return (await apiClient.post<{ id: number }>('/admin/campaigns/spend', data)).data
   },
   async save(data: Campaign) {
     return (await apiClient.post<{ id: number }>('/admin/campaigns', data)).data

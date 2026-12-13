@@ -44,6 +44,8 @@ func RegisterAdminRoutes(
 		events := admin.Group("/campaigns")
 		events.GET("", c.Admin)
 		events.POST("", c.Save)
+		events.GET("/spend", c.SpendAdmin)
+		events.POST("/spend", c.SaveSpend)
 		events.POST("/members/:id/review", c.Review)
 		events.POST("/grant", c.GrantDirect)
 		events.POST("/:id/grant", c.Grant)

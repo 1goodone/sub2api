@@ -57,6 +57,20 @@ func (h *CampaignHandler) Save(c *gin.Context) {
 	id, err := h.service.Save(c.Request.Context(), a)
 	campaignResult(c, gin.H{"id": id}, err)
 }
+func (h *CampaignHandler) SpendAdmin(c *gin.Context) {
+	data, err := h.service.SpendAdmin(c.Request.Context())
+	campaignResult(c, data, err)
+}
+
+func (h *CampaignHandler) SaveSpend(c *gin.Context) {
+	var a campaign.SpendCampaign
+	if c.ShouldBindJSON(&a) != nil {
+		response.BadRequest(c, "消费活动参数有误")
+		return
+	}
+	id, err := h.service.SaveSpend(c.Request.Context(), a)
+	campaignResult(c, gin.H{"id": id}, err)
+}
 func campaignWrite[T any](c *gin.Context, fn func(int64, int64, T) error) {
 	uid, ok := campaignActor(c)
 	if !ok {

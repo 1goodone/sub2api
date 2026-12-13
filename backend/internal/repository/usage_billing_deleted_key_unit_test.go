@@ -76,6 +76,8 @@ func TestUsageBillingRepositoryApply_KeyUpdateFailureStillRollsBack(t *testing.T
 					WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 				mock.ExpectQuery("SELECT request_fingerprint.*FROM usage_billing_dedup_archive").
 					WillReturnRows(sqlmock.NewRows([]string{"request_fingerprint"}))
+				mock.ExpectQuery("SELECT false, settle_model_rewards").
+					WillReturnRows(sqlmock.NewRows([]string{"exists", "saved"}).AddRow(false, 0))
 				mock.ExpectQuery(conditionalBalanceDeductSQL).
 					WithArgs(1.25, int64(42)).
 					WillReturnRows(sqlmock.NewRows([]string{"balance"}).AddRow(98.75))

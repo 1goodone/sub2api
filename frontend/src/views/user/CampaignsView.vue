@@ -7,7 +7,7 @@
       </div>
       <nav class="flex flex-wrap gap-5 border-b dark:border-dark-700">
         <button
-          v-for="(label, i) in ['参加活动', '邀请好友', '我的卡包']"
+          v-for="(label, i) in ['活动大厅', '邀请好友', '我的卡包']"
           :key="label"
           class="border-b-2 pb-3 font-medium"
           :class="tab === i ? 'border-primary-500 text-primary-600' : 'border-transparent'"
@@ -19,7 +19,10 @@
       </nav>
       <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
       <template v-if="tab !== 2">
-        <p v-if="!events.length && !busy && !error" class="card p-6">
+        <div v-if="tab === 0 && spend.length" class="grid items-start gap-4 md:grid-cols-2">
+          <SpendReward v-for="item in spend" :key="item.id" :offer="item" :cards="cards" :now="now" />
+        </div>
+        <p v-if="!events.length && (tab || !spend.length) && !busy && !error" class="card p-6">
           暂无可参与的活动，已获卡券可在「我的卡包」使用。
         </p>
         <template v-if="event">
@@ -169,8 +172,7 @@
       </template>
       <div v-else class="space-y-4">
         <p>
-          所有时间均为北京时间。激活后连续计时，同一模型不叠加。原 API Key 的余额计费 Token
-          费用自动享折扣，达到上限后恢复原价。
+          北京时间。消费卡到账即计时，其他卡需要手动激活。每笔余额计费的 Token 费用自动选最省的一张，不叠加。
         </p>
         <div class="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
           <section v-for="c in cards" :key="c.id" class="card min-w-0 space-y-3 p-4">
@@ -179,7 +181,8 @@
               :validity="c.ends_at ? '至 ' + dateTime(c.ends_at) : '激活截止 ' + dateTime(c.valid_until)"
               >{{ status(c) }}</ModelTicket
             >
-            <p class="break-words">{{ c.code || '管理员发放' }} · {{ c.note }}</p>
+            <p class="break-words">{{ c.spend_id ? '消费奖励' : c.code || '管理员发放' }} · {{ c.note }}</p>
+            <p v-if="c.activated_at">生效时间：{{ dateTime(c.activated_at) }}</p>
             <p>
               已减免 {{ usd(c.used) }} <span v-if="c.cap"> / {{ usd(c.cap) }}</span>
             </p>
@@ -210,13 +213,24 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import ModelTicket from '@/components/campaigns/ModelTicket.vue'
-import { campaignAPI, cardStatus, dateTime, stage, usd, type UserCampaign, type ModelCard } from '@/api/campaigns'
+import SpendReward from '@/components/campaigns/SpendReward.vue'
+import type { SpendProgress } from '@/api/campaigns'
+import {
+  campaignAPI,
+  cardStatus,
+  dateTime,
+  stage,
+  usd,
+  type UserCampaign,
+  type ModelCard,
+} from '@/api/campaigns'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const { copyToClipboard } = useClipboard()
 const app = useAppStore()
+const spend = ref<SpendProgress[]>([])
 const events = ref<UserCampaign[]>([]),
   cards = ref<ModelCard[]>([])
 const tab = ref(0),
@@ -236,7 +250,9 @@ const active = computed(
   () =>
     new Set(
       cards.value
-        .filter((c) => c.ends_at && Date.parse(c.ends_at) > now.value && (!c.cap || c.used < c.cap))
+        .filter(
+          (c) => !c.spend_id && c.ends_at && Date.parse(c.ends_at) > now.value && (!c.cap || c.used < c.cap),
+        )
         .map((c) => c.model),
     ),
 )
@@ -257,6 +273,7 @@ async function execute(action?: () => Promise<unknown>, message?: string) {
     now.value = Date.now() + offset
     events.value = data.events
     cards.value = data.cards
+    spend.value = data.spend ?? []
     if (!event.value) id.value = (events.value.find((a) => a.open) || events.value[0])?.id || 0
   } catch (e) {
     error.value = extractApiErrorMessage(e, '操作失败，请刷新后重试')
@@ -278,7 +295,10 @@ function refresh() {
 onMounted(() => {
   refresh()
   timer = window.setInterval(() => {
+    const previous = now.value
     now.value = Date.now() + offset
+    if (spend.value.some((a) => previous < Date.parse(a.resets_at) && Date.parse(a.resets_at) <= now.value))
+      refresh()
   }, 1000)
   window.addEventListener('focus', refresh)
 })

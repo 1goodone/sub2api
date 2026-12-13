@@ -398,7 +398,7 @@ func (s *Service) Activate(ctx context.Context, uid, id int64) error {
 		res, err := tx.ExecContext(ctx, `UPDATE model_cards c SET activated_at=now(),ends_at=now()+hours*interval '1 hour'
  WHERE id=$1 AND user_id=$2 AND NOT revoked AND activated_at IS NULL AND now()>=valid_from AND now()<valid_until
  AND NOT EXISTS(SELECT 1 FROM model_cards x WHERE x.user_id=c.user_id AND x.model=c.model
- AND x.ends_at>now() AND (x.cap IS NULL OR x.used<x.cap))`, id, uid)
+ AND x.spend_id IS NULL AND x.ends_at>now() AND (x.cap IS NULL OR x.used<x.cap))`, id, uid)
 		if err != nil {
 			return err
 		}

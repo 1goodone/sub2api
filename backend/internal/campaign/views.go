@@ -16,6 +16,13 @@ func (s *Service) dashboard(ctx context.Context, query string, args ...any) (jso
 
 func (s *Service) User(ctx context.Context, uid int64) (json.RawMessage, error) {
 	return s.dashboard(ctx, `SELECT jsonb_build_object('now',now(),
+ 'spend',ARRAY(SELECT jsonb_build_object('id',s.id,'name',s.name,'model',s.model,'tiers',s.tiers,
+ 'starts_at',s.starts_at,'ends_at',s.ends_at,'period_days',s.period_days,'spent',coalesce(p.spent,0),
+ 'resets_at',least(s.ends_at,(b.first_day+s.period_days)::timestamp AT TIME ZONE 'Asia/Shanghai'))
+ FROM spend_campaigns s
+ CROSS JOIN LATERAL (SELECT spend_period_start(s.starts_at,s.period_days,now()) AS first_day) b
+ LEFT JOIN spend_progress p ON p.campaign_id=s.id AND p.user_id=$1 AND p.period_start=b.first_day
+ WHERE s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.id DESC),
  'events',ARRAY(SELECT jsonb_build_object('id',a.id,'rules',a.rules,'enabled',a.enabled,'open',`+openPeriod+`,
  'code',c.code,'qualified',(SELECT count(*) FROM campaign_members v WHERE v.code=c.code AND v.qualified),
  'invites',ARRAY(SELECT jsonb_build_object('id',v.id,'qualified',v.qualified,'bound_at',v.bound_at)
@@ -71,8 +78,8 @@ const adminManualTotals = ` || (
 )`
 
 const adminGrants = ` || (SELECT jsonb_build_object('manual_total',count(*),'manual_saved',coalesce(sum(used),0))
- FROM model_cards WHERE code IS NULL) || jsonb_build_object('manual',ARRAY(
- SELECT to_jsonb(t)-'issue_key' FROM model_cards t WHERE code IS NULL ORDER BY id DESC LIMIT $2 OFFSET $3
+ FROM model_cards WHERE code IS NULL AND spend_id IS NULL) || jsonb_build_object('manual',ARRAY(
+ SELECT to_jsonb(t)-'issue_key' FROM model_cards t WHERE code IS NULL AND spend_id IS NULL ORDER BY id DESC LIMIT $2 OFFSET $3
 ))`
 
 const adminCodes = ` || (
