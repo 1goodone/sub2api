@@ -202,6 +202,9 @@ type UsageTokens struct {
 
 // CostBreakdown 费用明细
 type CostBreakdown struct {
+	// Frozen before additive search/storage charges, using the resolved price key.
+	cardModel                 string
+	cardTokenCost             float64
 	customerCacheCosts        []CustomerCacheCostDetail // Display-only evidence from this exact calculation.
 	modelBillingMultiplier    float64                   // Customer-only model surcharge; zero means 1x.
 	InputCost                 float64                   // 文本输入费用（不含图片输入，图片输入单独记入 ImageInputCost）

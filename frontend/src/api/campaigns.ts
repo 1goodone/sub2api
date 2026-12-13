@@ -1,0 +1,133 @@
+import { apiClient } from './client'
+
+export interface CardSpec {
+  model: string
+  pay_percent: number
+  hours: number
+  cap: number | null
+}
+export interface Rules extends CardSpec {
+  name: string
+  start: string
+  end: string
+  days: number
+  valid_from?: string
+  valid_to?: string
+  payment: number
+  qq: boolean
+  group: string
+  tiers: { people: number; cards: number }[]
+}
+export interface Campaign {
+  id: number
+  rules: Rules
+  enabled: boolean
+  locked?: boolean
+  version: number
+}
+export interface Application {
+  code: string
+  qualified: boolean
+  review: 'none' | 'pending' | 'approved' | 'rejected'
+  qq_mask?: string
+  reason?: string
+  paid: number
+}
+export interface Entry extends Application {
+  id: number
+  user_id: number
+  owner_id: number
+  duplicate: boolean
+  qualified_count: number | null
+  bound_at: string
+  reviewed_by: number | null
+}
+export interface Report {
+  code: string
+  owner_id: number
+  bound: number
+  qualified: number
+  paid: number
+  issued: number
+  activated: number
+  saved: number
+}
+export interface ModelCard extends CardSpec {
+  id: number
+  user_id: number
+  issuer_id?: number
+  code: string | null
+  note: string
+  issued_at: string
+  valid_from: string
+  valid_until: string
+  activated_at: string | null
+  ends_at: string | null
+  revoked: boolean
+  used: number
+}
+export interface UserCampaign extends Pick<Campaign, 'id' | 'rules' | 'enabled'> {
+  code?: string
+  member?: Application & { pin?: string }
+  qualified: number
+  open: boolean
+  invites: { id: number; qualified: boolean; bound_at: string }[]
+}
+export interface CampaignAdmin {
+  events: Campaign[]
+  pending: number
+  page_size: number
+  total: number
+  manual_total: number
+  manual_saved: number
+  members: Entry[]
+  codes: Report[]
+  manual: ModelCard[]
+}
+
+export const campaignAPI = {
+  async admin(id: number, view: string, page: number, search: string, code: string) {
+    const { data } = await apiClient.get<Partial<CampaignAdmin>>('/admin/campaigns', {
+      params: { id, view, page, search, code },
+    })
+    return { ...emptyCampaignAdmin(), ...data }
+  },
+  async user() {
+    return (await apiClient.get<{ now: string; events: UserCampaign[]; cards: ModelCard[] }>('/campaigns'))
+      .data
+  },
+  async save(data: Campaign) {
+    return (await apiClient.post<{ id: number }>('/admin/campaigns', data)).data
+  },
+  grant: (id: number, data: { user_id: number; count: number; version: number; note: string }, key: string) =>
+    apiClient.post(`/admin/campaigns/${id}/grant`, data, { headers: { 'Idempotency-Key': key } }),
+  review: (id: number, data: { approve: boolean; qq: string; pin: string; reason: string }) =>
+    apiClient.post(`/admin/campaigns/members/${id}/review`, data),
+  code: (id: number) => apiClient.post(`/campaigns/${id}/code`, {}),
+  bind: (id: number, code: string) => apiClient.post(`/campaigns/${id}/bind`, { code }),
+  submit: (id: number, qq: string) => apiClient.post(`/campaigns/${id}/submit`, { qq }),
+  activate: (id: number) => apiClient.post(`/campaigns/cards/${id}/activate`, {}),
+}
+export function emptyCampaignAdmin(): CampaignAdmin {
+  return {
+    events: [],
+    codes: [],
+    members: [],
+    manual: [],
+    pending: 0,
+    page_size: 25,
+    total: 0,
+    manual_total: 0,
+    manual_saved: 0,
+  }
+}
+export const usd = (value: number) => '$' + value.toLocaleString('zh-CN', { maximumFractionDigits: 8 })
+export const dateTime = (v: string) =>
+  new Date(v).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
+export function stage(m: Application) {
+  if (m.qualified) return '已达标'
+  if (m.review === 'pending') return '待核验'
+  if (m.review === 'rejected') return '待补正'
+  if (m.review === 'approved') return '实付不足'
+  return '待达标'
+}

@@ -23,6 +23,17 @@ func TestScopedAdminPolicyDefaultDeny(t *testing.T) {
 	}
 }
 
+func TestCampaignGrantRequiresSeparatePermission(t *testing.T) {
+	reviewer := Policy{GlobalPermissions: []string{"campaigns.read", "campaigns.write"}}
+	issuer := Policy{GlobalPermissions: []string{"campaigns.grant"}}
+	require.NoError(t, ValidatePolicy(reviewer))
+	require.NoError(t, ValidatePolicy(issuer))
+	require.True(t, RouteAllowed(reviewer, "POST", "/api/v1/admin/campaigns/members/:id/review"))
+	require.False(t, RouteAllowed(reviewer, "POST", "/api/v1/admin/campaigns/:id/grant"))
+	require.True(t, RouteAllowed(issuer, "POST", "/api/v1/admin/campaigns/:id/grant"))
+	require.False(t, RouteAllowed(issuer, "POST", "/api/v1/admin/campaigns"))
+}
+
 func TestScopedAdminModelPermissionsAreIndependent(t *testing.T) {
 	write := Policy{Rules: []Rule{{Permissions: []string{"accounts.models.write"}, GroupIDs: []int64{1}, AccountTypes: []string{"oauth"}}}}
 	read := Policy{GlobalPermissions: []string{"models.defaults.read"}}

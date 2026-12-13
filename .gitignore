@@ -154,6 +154,7 @@ deploy/docker-compose.override.yml
 vite.config.js
 user-traffic-pending/
 docs/*
+!docs/model-campaigns.md
 !docs/ANTIGRAVITY_ATTRIBUTION_429.md
 !docs/openai-totp-factor-recovery.md
 !docs/ai-ops-codex.md

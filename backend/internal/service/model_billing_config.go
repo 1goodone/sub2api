@@ -160,6 +160,8 @@ func applyModelBillingMultiplier(cost *CostBreakdown, cfg ModelBillingConfig, mo
 		return
 	}
 	multiplier := cfg.multiplier(model, groupID)
+	cost.cardModel = modelBillingRuleKey(model)
+	cost.cardTokenCost = cost.ActualCost * multiplier
 	if multiplier == 1 {
 		return
 	}

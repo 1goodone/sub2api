@@ -286,6 +286,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/campaigns',
+    name: 'Campaigns',
+    component: () => import('@/views/user/CampaignsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '活动中心' }
+  },
+  {
+    path: '/admin/campaigns',
+    name: 'AdminCampaigns',
+    component: () => import('@/views/admin/CampaignsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '活动管理' }
+  },
+  {
     path: '/lottery',
     name: 'Lottery',
     component: () => import('@/views/user/LotteryView.vue'),

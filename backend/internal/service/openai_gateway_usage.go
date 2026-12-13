@@ -374,6 +374,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		// usage row instead of dropping it on the Standard re-evaluation.
 		if standardErr == nil && cost != nil && standardCost != nil {
 			cost.ActualCost = standardCost.ActualCost
+			cost.cardModel, cost.cardTokenCost = standardCost.cardModel, standardCost.cardTokenCost
 			customerCostDetails = newFreeFastCustomerCostDetails(standardCost, multiplier*costModelBillingMultiplier(standardCost))
 			if customerCostDetails != nil && normalizeBillingServiceTier(serviceTier) == "ultrafast" {
 				customerCostDetails.FreeFast = false
@@ -497,6 +498,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		factor := float64(1 + result.HeaderTimeoutRetries)
 		cost.TotalCost *= factor
 		cost.ActualCost *= factor
+		cost.cardTokenCost *= factor
 		if customerCostDetails != nil {
 			customerCostDetails.Multiplier *= factor
 			customerCostDetails.ActualCost *= factor

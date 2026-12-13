@@ -223,6 +223,7 @@ func ProvideAdminSettingHandler(settingService *service.SettingService, emailSer
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
 	qqBotHandler *QQBotHandler,
+	campaignHandler *CampaignHandler,
 	lotteryHandler *LotteryHandler,
 	authHandler *AuthHandler,
 	userHandler *UserHandler,
@@ -256,6 +257,7 @@ func ProvideHandlers(
 ) *Handlers {
 	return &Handlers{
 		QQBot:            qqBotHandler,
+		Campaign:         campaignHandler,
 		Lottery:          lotteryHandler,
 		Auth:             authHandler,
 		User:             userHandler,
@@ -290,6 +292,7 @@ func ProvideHandlers(
 var ProviderSet = wire.NewSet(
 	NewQQBotHandler,
 	// Top-level handlers
+	NewCampaignHandler,
 	NewLotteryHandler,
 	NewAuthHandler,
 	NewUserHandler,

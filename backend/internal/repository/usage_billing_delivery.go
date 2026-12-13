@@ -229,8 +229,19 @@ func (r *usageBillingRepository) applyStagedUsageBillingOne(ctx context.Context,
 		}
 		return recovered, tx.Commit()
 	}
-	var existing bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_logs WHERE request_id=$1 AND api_key_id=$2)`, key.RequestID, key.APIKeyID).Scan(&existing); err != nil {
+	// Piggyback the indexed card lookup on the existing log check. Most
+	// users have no matching card and need no extra round trip or write.
+	const logCheck = `SELECT EXISTS(SELECT 1 FROM usage_logs WHERE request_id=$1 AND api_key_id=$2)`
+	var existing, hasCard bool
+	if cmd.CardModel != "" {
+		err = tx.QueryRowContext(ctx, logCheck+`, EXISTS(SELECT 1 FROM model_cards
+			WHERE user_id=$3 AND model=$4 AND NOT revoked AND activated_at IS NOT NULL
+			AND activated_at<=$5 AND ends_at>$5 AND (cap IS NULL OR used<cap))`,
+			key.RequestID, key.APIKeyID, cmd.UserID, cmd.CardModel, recovered.Event.Usage.CreatedAt).Scan(&existing, &hasCard)
+	} else {
+		err = tx.QueryRowContext(ctx, logCheck, key.RequestID, key.APIKeyID).Scan(&existing)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if existing {
@@ -239,6 +250,14 @@ func (r *usageBillingRepository) applyStagedUsageBillingOne(ctx context.Context,
 		return nil, service.ErrUsageBillingRequestConflict
 	}
 	recovered.Result.Applied = true
+	if hasCard {
+		if err = applyModelCard(ctx, tx, cmd, recovered.Event.Usage.CreatedAt, &recovered.Result); err != nil {
+			return nil, err
+		}
+		if recovered.Result.CardSaved > 0 {
+			recovered.Event.Usage.ActualCost = cmd.BalanceCost
+		}
+	}
 	if err = r.applyUsageBillingEffects(ctx, tx, cmd, &recovered.Result); err != nil {
 		return nil, err
 	}

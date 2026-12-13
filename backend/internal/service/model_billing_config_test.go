@@ -204,6 +204,8 @@ func TestModelBillingUsesPricedFallbackAndPreservesSearchSurcharge(t *testing.T)
 		[]string{"no-price-test-model", "gpt-5.6-luna"}, .2, .2, .2, .2, tokens, "", nil, false, time.Time{})
 	require.NoError(t, err)
 	require.InDelta(t, base.ActualCost*10+search.ActualCost, cost.ActualCost, 1e-12)
+	require.Equal(t, "gpt-5.6-luna", cost.cardModel)
+	require.InDelta(t, base.ActualCost*10, cost.cardTokenCost, 1e-12, "search is not eligible for card discounts")
 	require.InDelta(t, base.TotalCost+search.TotalCost, cost.TotalCost, 1e-12)
 	require.Equal(t, 10.0, costModelBillingMultiplier(cost))
 }
@@ -243,9 +245,13 @@ func TestModelBillingFreeFastChargesOnceAndBillsAtomicCommand(t *testing.T) {
 		require.NotNil(t, billing.lastCmd)
 		require.InDelta(t, standard*.2*10, billing.lastCmd.APIKeyQuotaCost, 1e-12)
 		if subscription {
+			require.Empty(t, billing.lastCmd.CardModel)
+			require.Zero(t, billing.lastCmd.CardTokenCost)
 			require.InDelta(t, standard*.2*10, billing.lastCmd.SubscriptionCost, 1e-12)
 			require.Zero(t, billing.lastCmd.BalanceCost)
 		} else {
+			require.Equal(t, "gpt-6-luna", billing.lastCmd.CardModel)
+			require.InDelta(t, standard*.2*10, billing.lastCmd.CardTokenCost, 1e-12)
 			require.InDelta(t, standard*.2*10, billing.lastCmd.BalanceCost, 1e-12)
 			require.Zero(t, billing.lastCmd.SubscriptionCost)
 		}

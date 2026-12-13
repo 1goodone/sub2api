@@ -56,6 +56,7 @@ type AdminHandlers struct {
 type Handlers struct {
 	QQBot            *QQBotHandler
 	Lottery          *LotteryHandler
+	Campaign         *CampaignHandler
 	Auth             *AuthHandler
 	User             *UserHandler
 	APIKey           *APIKeyHandler

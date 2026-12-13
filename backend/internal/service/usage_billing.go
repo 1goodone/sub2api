@@ -39,6 +39,8 @@ type UsageBillingCommand struct {
 	MediaType           string
 
 	BalanceCost         float64
+	CardModel           string  `json:",omitempty"`
+	CardTokenCost       float64 `json:",omitempty"`
 	SubscriptionCost    float64
 	APIKeyQuotaCost     float64
 	APIKeyRateLimitCost float64
@@ -178,6 +180,7 @@ type AccountQuotaState struct {
 }
 
 type UsageBillingApplyResult struct {
+	CardSaved            float64 `json:",omitempty"`
 	Applied              bool
 	AutoCreditIssued     bool // balance delta includes a receivable; invalidate rather than replay a debit
 	APIKeyQuotaExhausted bool

@@ -38,6 +38,8 @@ func TestRedactAuditBody_JSONRedactsSecrets(t *testing.T) {
 		"credentials": {"api_key": "sk-secret-123", "base_url": "https://evil.example.com"},
 		"new_password": "hunter2",
 		"totp_code": "123456",
+		"qq": "99887766",
+		"pin": "ZX3BS2SA",
 		"nested": [{"access_token": "tok_abc"}]
 	}`)
 	out := RedactAuditBody(raw, "application/json")
@@ -48,7 +50,7 @@ func TestRedactAuditBody_JSONRedactsSecrets(t *testing.T) {
 	}
 
 	// 敏感字段被擦除。
-	for _, secret := range []string{"sk-secret-123", "hunter2", "123456", "tok_abc"} {
+	for _, secret := range []string{"sk-secret-123", "hunter2", "123456", "tok_abc", "99887766", "ZX3BS2SA"} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("redacted body still contains secret %q: %s", secret, out)
 		}

@@ -137,6 +137,10 @@ func applyDurableUsageBilling(ctx context.Context, repo DurableUsageBillingRepos
 		deps.deferredService.ScheduleLastUsedUpdate(p.Account.ID)
 	}
 	if recovered != nil && recovered.Result.Applied && !p.SimpleModeKeyRateLimitOnly {
+		if recovered.Result.CardSaved > 0 {
+			p.Cost.ActualCost = recovered.Event.Usage.ActualCost
+			usage.ActualCost = p.Cost.ActualCost
+		}
 		go notifyBalanceLow(p, deps, &recovered.Result)
 		go notifyAccountQuota(p, deps, &recovered.Result)
 	}

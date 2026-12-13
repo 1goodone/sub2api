@@ -324,6 +324,10 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		cmd.SubscriptionCost = p.Cost.ActualCost
 	} else if p.Cost.ActualCost > 0 {
 		cmd.BalanceCost = p.Cost.ActualCost
+		if !p.IsSubscriptionBill && usageLog != nil && usageLog.ImageCount == 0 && usageLog.VideoCount == 0 {
+			cmd.CardModel = p.Cost.cardModel
+			cmd.CardTokenCost = QuantizeUsageBillingAmount(p.Cost.cardTokenCost)
+		}
 	}
 
 	if p.shouldDeductAPIKeyQuota() {
@@ -390,6 +394,10 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 		return false, nil
 	}
 
+	if result.CardSaved > 0 {
+		p.Cost.ActualCost = QuantizeUsageBillingAmount(p.Cost.ActualCost - result.CardSaved)
+		usageLog.ActualCost = p.Cost.ActualCost
+	}
 	if result.APIKeyQuotaExhausted {
 		if invalidator, ok := p.APIKeyService.(apiKeyAuthCacheInvalidator); ok && p.APIKey != nil && p.APIKey.Key != "" {
 			invalidator.InvalidateAuthCacheByKey(billingCtx, p.APIKey.Key)

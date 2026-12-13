@@ -40,6 +40,13 @@ func RegisterAdminRoutes(
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	registerQQBotAdminRoutes(admin, h)
+	if c := h.Campaign; c != nil {
+		events := admin.Group("/campaigns")
+		events.GET("", c.Admin)
+		events.POST("", c.Save)
+		events.POST("/members/:id/review", c.Review)
+		events.POST("/:id/grant", c.Grant)
+	}
 	if h.Lottery != nil {
 		lottery := admin.Group("/lottery")
 		lottery.GET("/settings", h.Lottery.Settings)
