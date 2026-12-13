@@ -38,8 +38,8 @@
         </button>
       </nav>
       <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
-      <div v-if="tab > 0 && (id || tab === 2)" class="flex flex-wrap items-center justify-between gap-3">
-        <form v-if="tab !== 2" class="flex min-w-0 gap-2" @submit.prevent="queryPage(1, search)">
+      <div v-if="tab > 0 && tab !== 2 && id" class="flex flex-wrap items-center justify-between gap-3">
+        <form class="flex min-w-0 gap-2" @submit.prevent="queryPage(1, search)">
           <input
             v-model.trim="search"
             maxlength="64"
@@ -138,7 +138,7 @@
           </form>
         </section>
       </div>
-      <DirectGrant v-else-if="tab === 2" :data="data" :busy="busy" @granted="queryPage(1)" />
+      <DirectGrant v-else-if="tab === 2" :data="data" :busy="busy" :page="page" @page="queryPage" @granted="queryPage(1)" />
       <section v-else-if="selected" class="card space-y-4 p-4">
         <button v-if="details" class="btn btn-secondary" :disabled="busy" @click="showCodes">
           ← 返回活动码列表
@@ -255,7 +255,7 @@ const filter = ref(''),
 const keyword = ref('')
 const page = ref(1)
 const details = ref(false)
-const total = computed(() => (tab.value === 2 ? data.value.manual_total : data.value.total))
+const total = computed(() => data.value.total)
 const review = computed(() => data.value.members.find((m) => m.id === focus.value) || data.value.members[0])
 const next = computed(() => (review.value?.qualified_count ?? 0) + 1)
 const reward = computed(() => selected.value?.rules.tiers.find((t) => t.people === next.value)?.cards || 0)

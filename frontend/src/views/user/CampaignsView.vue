@@ -210,7 +210,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import ModelTicket from '@/components/campaigns/ModelTicket.vue'
-import { campaignAPI, dateTime, stage, usd, type UserCampaign, type ModelCard } from '@/api/campaigns'
+import { campaignAPI, cardStatus, dateTime, stage, usd, type UserCampaign, type ModelCard } from '@/api/campaigns'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -231,13 +231,7 @@ const event = computed(() => events.value.find((e) => e.id === id.value))
 const member = computed(() => event.value?.member)
 let offset = 0
 let timer: number
-function status(c: ModelCard) {
-  if (c.revoked) return '已暂停'
-  if (c.cap && c.used >= c.cap) return '已用完'
-  if (c.ends_at) return Date.parse(c.ends_at) > now.value ? '使用中' : '已结束'
-  if (Date.parse(c.valid_until) <= now.value) return '已过期'
-  return Date.parse(c.valid_from) > now.value ? '未到激活期' : '待激活'
-}
+const status = (c: ModelCard) => cardStatus(c, now.value)
 const active = computed(
   () =>
     new Set(

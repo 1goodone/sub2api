@@ -7,29 +7,43 @@ const components: CostComponent[] = ['input_cost', 'output_cost', 'image_input_c
 const closeMoney = (a: number, b: number) => Math.abs(a - b) <= 5.00001e-9 + Math.abs(b) * 1e-12
 const close = (a: number, b: number) => Math.abs(a - b) <= 1e-10 + Math.abs(b) * 1e-12
 
-export function customerCostSnapshot(row: UsageLog | null): CustomerCostDetails | null {
-  const card = row?.model_card_discount
-  if (!row || !card) return originalSnapshot(row)
+// Only compare the settled amounts here. Validating all token components is
+// reserved for the open popover, not every row of a usage page.
+export function modelCardDiscount(row: UsageLog) {
+  const card = row.model_card_discount
+  if (!card) return null
   if (!Number.isInteger(card.pay_percent) || card.pay_percent < 1 || card.pay_percent > 99 ||
-      !Number.isFinite(card.saved) || card.saved <= 0 || row.actual_cost <= 0) return null
+      !Number.isFinite(card.saved) || card.saved <= 0 || !Number.isFinite(row.actual_cost) || row.actual_cost <= 0) return null
+
+  const original = row.actual_cost + card.saved
+  // The ledger truncates the saving to eight decimals. A smaller saving
+  // means only part of the charge received the advertised discount.
+  const expected = Math.floor(Math.round(original * 1e8) * (100 - card.pay_percent) / 100) / 1e8
+  if (card.saved > expected + 1e-10) return null
+  return { ...card, original, partial: !close(card.saved, expected) }
+}
+
+export function customerCardQuote(row: UsageLog | null) {
+  const card = row && modelCardDiscount(row)
+  if (!row || !card) return null
 
   // Validate Free Fast against the charge *before* applying the card.
   // A regular token quote is already present in the cost columns.
-  const original = row.actual_cost + card.saved
+  const { original } = card
   const base = row.customer_cost_details
     ? originalSnapshot({ ...row, actual_cost: original })
     : regularCardQuote(row, original)
   if (!base || base.probe_penalty || base.multiplier <= 0) return null
 
-  // The ledger truncates the saving to 8 decimals. Keep the exact unit
-  // price for full discounts; only prorate the last capped request.
-  const expected = Math.floor(Math.round(original * 1e8) * (100 - card.pay_percent) / 100) / 1e8
-  if (card.saved > expected + 1e-10) return null
-  const factor = close(card.saved, expected) ? card.pay_percent / 100 : row.actual_cost / original
+  const factor = card.partial ? row.actual_cost / original : card.pay_percent / 100
   const detail = { ...base, total_cost: base.total_cost * factor, actual_cost: row.actual_cost }
   for (const key of components) detail[key] *= factor
   detail.cache_cost_details = base.cache_cost_details?.map(line => ({ ...line, unit_price: line.unit_price * factor }))
-  return detail
+  return { base, detail }
+}
+
+export function customerCostSnapshot(row: UsageLog | null): CustomerCostDetails | null {
+  return row?.model_card_discount ? customerCardQuote(row)?.detail ?? null : originalSnapshot(row)
 }
 
 function regularCardQuote(row: UsageLog, original: number): CustomerCostDetails | null {
@@ -66,9 +80,9 @@ function originalSnapshot(row: UsageLog | null): CustomerCostDetails | null {
 // Priority breakdown with a different charge has no recoverable customer quote.
 // Mixed modalities, per-request prices and additive fees can legitimately use
 // different rates: retain their recorded display when no snapshot exists.
-export function customerCostsUnknown(row: UsageLog | null): boolean {
-  if (row?.model_card_discount) return !customerCostSnapshot(row)
-  if (!row || !['priority', 'fast', 'ultrafast'].includes(row.service_tier ?? '') || customerCostSnapshot(row)) return false
+export function customerCostsUnknown(row: UsageLog | null, detail = customerCostSnapshot(row)): boolean {
+  if (row?.model_card_discount) return !detail
+  if (!row || !['priority', 'fast', 'ultrafast'].includes(row.service_tier ?? '') || detail) return false
   if (row.customer_cost_details) return true
   if (row.billing_mode && row.billing_mode !== 'token') return false
   if ([row.image_count, row.image_input_tokens, row.image_output_tokens, row.image_input_cost, row.image_output_cost].some(value => (value ?? 0) > 0)) return false
@@ -94,9 +108,8 @@ function validCachePrices(row: UsageLog, detail: CustomerCostDetails): boolean {
   return writeTokens === (row.cache_creation_tokens ?? 0) && readTokens === (row.cache_read_tokens ?? 0) && close(writeCost, detail.cache_creation_cost) && close(readCost, detail.cache_read_cost)
 }
 
-export function customerCachePrices(row: UsageLog | null): Array<Omit<CustomerCacheCostDetail, 'unit_price'> & { unit_price: number | null }> {
-  const detail = customerCostSnapshot(row)
-  if (!row || (!detail && !customerCostsUnknown(row))) return []
+export function customerCachePrices(row: UsageLog | null, detail = customerCostSnapshot(row)): Array<Omit<CustomerCacheCostDetail, 'unit_price'> & { unit_price: number | null }> {
+  if (!row || (!detail && !customerCostsUnknown(row, detail))) return []
   if (detail?.version === 2) return detail.cache_cost_details ?? []
   // Version 1 saved aggregates only. TTL counts can label unknown prices, but
   // cannot reconstruct a price. Do not consult today's catalogue or group.

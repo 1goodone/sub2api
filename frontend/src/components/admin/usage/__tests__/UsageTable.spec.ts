@@ -90,6 +90,8 @@ const messages: Record<string, string> = {
   'usage.latencyDuration': '总耗时',
   'admin.usage.userDeletedBadge': 'Deleted',
   'usage.costDetails': 'Cost Breakdown',
+  'usage.cardDiscount': enDashboard.usage.cardDiscount,
+  'usage.partialCardDiscount': enDashboard.usage.partialCardDiscount,
   'admin.usage.inputCost': 'Input Cost',
   'admin.usage.outputCost': 'Output Cost',
   'admin.usage.cacheCreationCost': 'Cache Creation Cost',
@@ -1552,6 +1554,11 @@ describe('Free Fast screenshot arithmetic and history', () => {
     try {
       const text = wrapper.get('[role="tooltip"]').text()
       for (const amount of ['$4.0000','$20.0000','$0.2000','$0.02297600','$0.00118000','$0.01704960','$0.04120560','0.15x','$0.00618084']) expect(text).toContain(amount)
+      expect(wrapper.get('button[aria-label="Cost Breakdown"]').text()).toContain('50% off')
+      expect(wrapper.get('button[aria-label="Cost Breakdown"]').attributes('aria-expanded')).toBe('true')
+      expect(wrapper.get('[role="tooltip"]').findAll('s').map(s => s.text())).toEqual([
+        '$8.0000', '$40.0000', '$0.4000', '$0.01236168',
+      ])
       expect(text.includes('$0.16482240')).toBe(admin)
     } finally { wrapper.unmount() }
   })
@@ -1570,6 +1577,8 @@ describe('Free Fast screenshot arithmetic and history', () => {
     try {
       const text = wrapper.get('[role="tooltip"]').text()
       for (const price of [input, output, cache]) expect(text).toContain(price)
+      expect(wrapper.get('button[aria-label="Cost Breakdown"]').text()).toContain(saved === 24.1 ? '50% off' : 'Partial discount')
+      expect(wrapper.get('[data-testid="cache-unit-read"] s').text()).toBe('$0.2000')
       expect(wrapper.get('[data-testid="cache-unit-read"]').text()).toContain(cache)
     } finally { wrapper.unmount() }
   })
@@ -1579,6 +1588,7 @@ describe('Free Fast screenshot arithmetic and history', () => {
     try {
       const text = wrapper.get('[role="tooltip"]').text()
       for (const amount of ['0.08345000', '0.00680000', '0.01496250', '0.03746900', '0.14268150', '0.07134075']) expect(text).toContain('$' + amount)
+      expect(wrapper.find('[role="tooltip"] s').exists()).toBe(false)
       expect(text).toContain('$10.0000')
       expect(text).toContain('$50.0000')
       expect(text).toContain('0.50x')

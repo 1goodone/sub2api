@@ -1,8 +1,13 @@
 <template>
   <div class="grid items-start gap-5 lg:grid-cols-5">
-    <form class="card min-w-0 space-y-4 p-5 lg:col-span-3" @submit.prevent="submit">
+    <form ref="form" class="card min-w-0 scroll-mt-20 space-y-4 p-5 lg:col-span-3" @submit.prevent="submit">
       <div>
-        <h2 class="text-lg font-semibold">直接发送到卡包</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold">直接发送到卡包</h2>
+          <button type="button" class="text-primary-600 dark:text-primary-400" @click="history?.scrollIntoView()">
+            查看发卡记录（{{ data.manual_total }}）
+          </button>
+        </div>
         <p class="mt-1 text-xs text-gray-500">无需参加活动，发卡后由收卡人自行激活。</p>
       </div>
       <fieldset :disabled="busy || sending || !!key" class="min-w-0 space-y-4">
@@ -93,44 +98,27 @@
         <ModelTicket :spec="spec" :validity="validity" />
         <p>{{ qty || 0 }} 张 · {{ limit }}</p>
       </section>
-      <section class="card space-y-3 p-4">
-        <h2 class="font-semibold">手动发卡 · {{ data.manual_total }} 张</h2>
-        <p class="text-xs text-gray-500">含历史活动手动发卡，累计已减 {{ usd(data.manual_saved) }}</p>
-        <p v-if="!data.manual.length" class="text-gray-500">暂无发卡记录</p>
-        <div
-          v-for="card in data.manual"
-          :key="card.id"
-          class="space-y-1 break-words border-t pt-3 dark:border-dark-700"
-        >
-          <div class="flex flex-wrap justify-between gap-2">
-            <strong>#{{ card.user_id }} · {{ card.pay_percent / 10 }} 折 · {{ card.hours }} 小时</strong>
-            <button
-              v-if="card.manual_spec"
-              class="text-primary-600"
-              :disabled="busy || !!key"
-              @click="reuse(card.manual_spec)"
-            >
-              复用卡片
-            </button>
-          </div>
-          <p class="break-all">{{ card.model }} · {{ card.note }} · 已减 {{ usd(card.used) }}</p>
-          <small class="text-gray-500">{{ dateTime(card.issued_at) }} · 操作员 #{{ card.issuer_id }}</small>
-        </div>
-      </section>
     </aside>
+    <section ref="history" class="card min-w-0 scroll-mt-20 overflow-hidden lg:col-span-5">
+      <GrantHistory :data="data" :page="page" :busy="busy || sending || !!key" @page="emit('page', $event)" @reuse="reuse" />
+    </section>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { campaignAPI, dateTime, usd, type CampaignAdmin, type CardTerms } from '@/api/campaigns'
+import { campaignAPI, usd, type CampaignAdmin, type CardTerms } from '@/api/campaigns'
 import { getById, list } from '@/api/admin/users'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import CardFields from './CardFields.vue'
+import GrantHistory from './GrantHistory.vue'
 import ModelTicket from './ModelTicket.vue'
 
-const props = defineProps<{ data: CampaignAdmin; busy: boolean }>()
-const emit = defineEmits<{ granted: [] }>()
+const props = defineProps<{ data: CampaignAdmin; busy: boolean; page: number }>()
+const emit = defineEmits<{ granted: []; page: [page: number] }>()
+const form = ref<HTMLFormElement>()
+const history = ref<HTMLElement>()
+watch(() => props.page, () => history.value?.scrollIntoView(), { flush: 'post' })
 const app = useAppStore()
 const preset: CardTerms = { model: 'gpt-6.3-astra', pay_percent: 50, hours: 24, cap: 5, days: 30 }
 const choice = ref('default'),
@@ -157,6 +145,7 @@ function choose() {
 function reuse(card: CardTerms) {
   spec.value = copyTerms(card)
   choice.value = ''
+  form.value?.scrollIntoView()
   app.showSuccess('已套用卡片，可继续修改')
 }
 type Recipient = { id: number; email: string }

@@ -127,6 +127,13 @@ export function emptyCampaignAdmin(): CampaignAdmin {
 export const usd = (value: number) => '$' + value.toLocaleString('zh-CN', { maximumFractionDigits: 8 })
 export const dateTime = (v: string) =>
   new Date(v).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
+export function cardStatus(c: ModelCard, now: number) {
+  if (c.revoked) return '已暂停'
+  if (c.cap && c.used >= c.cap) return '已用完'
+  if (c.ends_at) return Date.parse(c.ends_at) > now ? '使用中' : '已结束'
+  if (Date.parse(c.valid_until) <= now) return '已过期'
+  return Date.parse(c.valid_from) > now ? '未到激活期' : '待激活'
+}
 export function stage(m: Application) {
   if (m.qualified) return '已达标'
   if (m.review === 'pending') return '待核验'
