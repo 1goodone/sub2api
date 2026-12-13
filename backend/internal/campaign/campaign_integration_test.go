@@ -43,7 +43,28 @@ func TestCampaignLifecycle(t *testing.T) {
 		return id("INSERT INTO users(email,password_hash,balance) VALUES($1,'-',100) RETURNING id", fmt.Sprintf("ca-%d@test.invalid", time.Now().UnixNano()))
 	}
 	owner := create()
-	act := campaign.Activity{Enabled: true, Rules: campaign.Rules{Name: "Astra", Model: "gpt-6.3-astra", PayPercent: 50, Hours: 24, Days: 30, Cap: 5, Payment: 60, QQ: true, Group: "1234567", Start: "2020-01-01", End: "2099-12-31", Tiers: []campaign.Tier{{People: 1, Cards: 1}, {People: 5, Cards: 3}}}}
+	t.Run("direct issue without a campaign", func(t *testing.T) {
+		recipient := create()
+		spec := campaign.CardSpec{Model: "test-direct", PayPercent: 65, Hours: 12, Days: 7, Cap: 2}
+		g := campaign.Grant{Card: &spec, UserID: recipient, Count: 2, Note: "独立发卡"}
+		for range 2 {
+			require.NoError(t, svc.Grant(ctx, owner, 0, "direct-test", g))
+		}
+		require.Equal(t, int64(2), id("SELECT count(*) FROM model_cards WHERE user_id=$1 AND campaign_id IS NULL AND code IS NULL AND pay_percent=65 AND valid_until=issued_at+interval '168 hours'", recipient))
+		card := id("SELECT min(id) FROM model_cards WHERE user_id=$1", recipient)
+		require.NoError(t, svc.Activate(ctx, recipient, card))
+		require.Equal(t, int64(1), id("SELECT count(*) FROM model_cards WHERE id=$1 AND ends_at=activated_at+interval '12 hours'", card))
+		spec.PayPercent = 50
+		require.Error(t, svc.Grant(ctx, owner, 0, "direct-test", g))
+		spec.PayPercent = 0
+		require.Error(t, svc.Grant(ctx, owner, 0, "bad-price", g))
+		spec = campaign.CardSpec{Model: "test-direct", PayPercent: 50, Hours: 12, ValidFrom: "2020-01-01", ValidTo: "2020-02-01"}
+		require.Error(t, svc.Grant(ctx, owner, 0, "past-window", g))
+		g.Card = nil
+		require.Error(t, svc.Grant(ctx, owner, 0, "missing-spec", g))
+		require.Equal(t, int64(2), id("SELECT count(*) FROM model_cards WHERE user_id=$1", recipient))
+	})
+	act := campaign.Activity{Enabled: true, Rules: campaign.Rules{Name: "Astra", CardSpec: campaign.CardSpec{Model: "gpt-6.3-astra", PayPercent: 50, Hours: 24, Days: 30, Cap: 5}, Payment: 60, QQ: true, Group: "1234567", Start: "2020-01-01", End: "2099-12-31", Tiers: []campaign.Tier{{People: 1, Cards: 1}, {People: 5, Cards: 3}}}}
 	cid, err := svc.Save(ctx, act)
 	require.NoError(t, err)
 	code, err := svc.Code(ctx, owner, cid)

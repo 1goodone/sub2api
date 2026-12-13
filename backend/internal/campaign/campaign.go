@@ -26,21 +26,25 @@ type Tier struct {
 	Cards  int `json:"cards"`
 }
 
-type Rules struct {
-	Name       string  `json:"name"`
-	Start      string  `json:"start"`
-	End        string  `json:"end"`
+type CardSpec struct {
 	Model      string  `json:"model"`
 	PayPercent int     `json:"pay_percent"`
 	Hours      int     `json:"hours"`
 	Days       int     `json:"days"`
 	ValidFrom  string  `json:"valid_from,omitempty"`
 	ValidTo    string  `json:"valid_to,omitempty"`
-	Cap        float64 `json:"cap"`     // zero means unlimited. Always wallet USD.
-	Payment    float64 `json:"payment"` // settled CNY, net of refunds
-	QQ         bool    `json:"qq"`
-	Group      string  `json:"group"`
-	Tiers      []Tier  `json:"tiers"`
+	Cap        float64 `json:"cap"` // zero means unlimited. Always wallet USD.
+}
+
+type Rules struct {
+	CardSpec
+	Name    string  `json:"name"`
+	Start   string  `json:"start"`
+	End     string  `json:"end"`
+	Payment float64 `json:"payment"` // settled CNY, net of refunds
+	QQ      bool    `json:"qq"`
+	Group   string  `json:"group"`
+	Tiers   []Tier  `json:"tiers"`
 }
 
 type Activity struct {
@@ -62,27 +66,40 @@ func dateOK(s string) bool {
 func amountOK(n float64) bool {
 	return n >= 0 && n <= 100000 && math.Abs(n*100-math.Round(n*100)) < 1e-7
 }
-func (r *Rules) validate() error {
+func (r *CardSpec) validateCard() error {
 	r.Model = strings.ToLower(strings.TrimSpace(r.Model))
-	r.Name = strings.TrimSpace(r.Name)
-	r.Group = strings.TrimSpace(r.Group)
-	if r.Name == "" || utf8.RuneCountInString(r.Name) > 60 || !modelID.MatchString(r.Model) {
-		return invalid("请填写活动名称和完整计费模型 ID")
-	}
-	if !dateOK(r.Start) || !dateOK(r.End) || r.End < r.Start {
-		return invalid("请检查活动起止日期")
+	if !modelID.MatchString(r.Model) || !amountOK(r.Cap) {
+		return invalid("请检查计费模型 ID 和单卡减免上限")
 	}
 	if r.PayPercent < 1 || r.PayPercent > 99 || r.Hours < 1 || r.Hours > 8760 {
 		return invalid("折扣需为 0.1 至 9.9 折，时长 1 至 8760 小时")
 	}
 	if r.Days == 0 {
-		if !dateOK(r.ValidFrom) || !dateOK(r.ValidTo) || r.ValidFrom > r.ValidTo || r.ValidTo < r.End {
-			return invalid("指定激活期限必须覆盖活动结束日")
+		if !dateOK(r.ValidFrom) || !dateOK(r.ValidTo) || r.ValidFrom > r.ValidTo {
+			return invalid("请检查卡片激活起止日期")
 		}
 	} else if r.Days < 1 || r.Days > 365 || r.ValidFrom != "" || r.ValidTo != "" {
 		return invalid("领卡后 1 到 365 天内激活与固定日期只能二选一")
 	}
-	if !amountOK(r.Cap) || !amountOK(r.Payment) || r.Payment <= 0 {
+	return nil
+}
+
+func (r *Rules) validate() error {
+	if err := r.validateCard(); err != nil {
+		return err
+	}
+	r.Name = strings.TrimSpace(r.Name)
+	r.Group = strings.TrimSpace(r.Group)
+	if r.Name == "" || utf8.RuneCountInString(r.Name) > 60 {
+		return invalid("请填写活动名称，最多 60 字")
+	}
+	if !dateOK(r.Start) || !dateOK(r.End) || r.End < r.Start {
+		return invalid("请检查活动起止日期")
+	}
+	if r.Days == 0 && r.ValidTo < r.End {
+		return invalid("指定激活期限必须覆盖活动结束日")
+	}
+	if !amountOK(r.Payment) || r.Payment <= 0 {
 		return invalid("请检查充值门槛和减免上限，金额最多两位小数")
 	}
 	if r.QQ && !qqID.MatchString(r.Group) {
@@ -295,38 +312,42 @@ func (s *Service) Review(ctx context.Context, actor, id int64, in Review) error 
 }
 
 type Grant struct {
-	UserID  int64  `json:"user_id"`
-	Version int    `json:"version"`
-	Count   int    `json:"count"`
-	Note    string `json:"note"`
+	Card    *CardSpec `json:"card,omitempty"`
+	UserID  int64     `json:"user_id"`
+	Version int       `json:"version"`
+	Count   int       `json:"count"`
+	Note    string    `json:"note"`
 }
 
 func (s *Service) Grant(ctx context.Context, actor, cid int64, key string, g Grant) error {
+	if actor <= 0 || cid < 0 || (cid == 0) != (g.Card != nil) {
+		return invalid("请选择要发放的卡片")
+	}
+	var spec any
+	if g.Card != nil {
+		if err := g.Card.validateCard(); err != nil {
+			return err
+		}
+		data, err := json.Marshal(g.Card)
+		if err != nil {
+			return err
+		}
+		spec = string(data)
+	}
 	key = strings.TrimSpace(key)
 	g.Note = strings.TrimSpace(g.Note)
 	if len(key) < 8 || len(key) > 120 || g.Count < 1 || g.Count > 5 || g.UserID <= 0 || g.Note == "" || utf8.RuneCountInString(g.Note) > 100 {
 		return invalid("请检查收卡用户、张数、发卡原因与请求标识")
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		var active bool
-		if err := tx.QueryRowContext(ctx, `SELECT coalesce((rules->>'valid_to')::date>=(now() AT TIME ZONE 'Asia/Shanghai')::date,true)
- FROM model_campaigns WHERE id=$1 AND version=$2 FOR SHARE`, cid, g.Version).Scan(&active); err != nil {
-			return err
-		}
-		if !active {
-			return invalid("该模板的激活期限已过")
-		}
-		var u int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL FOR KEY SHARE`, g.UserID).Scan(&u); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,81837))`, key); err != nil {
 			return err
 		}
 		var n int
 		var same bool
-		if err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(bool_and(campaign_id=$3 AND user_id=$4 AND note=$5),false)
- FROM model_cards WHERE issuer_id=$1 AND issue_key=$2`, actor, key, cid, g.UserID, g.Note).Scan(&n, &same); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(bool_and(
+ coalesce(campaign_id,0)=$3 AND user_id=$4 AND note=$5 AND manual_spec IS NOT DISTINCT FROM $6::jsonb),false)
+ FROM model_cards WHERE issuer_id=$1 AND issue_key=$2`, actor, key, cid, g.UserID, g.Note, spec).Scan(&n, &same); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -334,6 +355,34 @@ func (s *Service) Grant(ctx context.Context, actor, cid int64, key string, g Gra
 				return nil
 			}
 			return conflict("发卡请求标识已被使用")
+		}
+		var u int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL FOR SHARE`, g.UserID).Scan(&u); err != nil {
+			return err
+		}
+		if g.Card != nil {
+			res, err := tx.ExecContext(ctx, `INSERT INTO model_cards(user_id,ordinal,issuer_id,issue_key,note,manual_spec,
+ model,pay_percent,hours,cap,valid_from,valid_until)
+ SELECT $1,i,$2,$3,$4,r,r->>'model',(r->>'pay_percent')::int,(r->>'hours')::int,nullif((r->>'cap')::numeric,0),
+ greatest(now(),(r->>'valid_from')::date::timestamp AT TIME ZONE 'Asia/Shanghai'),
+ coalesce(((r->>'valid_to')::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai',now()+(r->>'days')::int*interval '24 hours')
+ FROM (SELECT $5::jsonb AS r) spec CROSS JOIN generate_series(1,$6::int) i
+ WHERE coalesce((r->>'valid_to')::date >= (now() AT TIME ZONE 'Asia/Shanghai')::date,true)`, g.UserID, actor, key, g.Note, spec, g.Count)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n != int64(g.Count) {
+				return invalid("卡片的激活期限已过，请重新选择日期")
+			}
+			return nil
+		}
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce((rules->>'valid_to')::date>=(now() AT TIME ZONE 'Asia/Shanghai')::date,true)
+ FROM model_campaigns WHERE id=$1 AND version=$2 FOR SHARE`, cid, g.Version).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return invalid("该模板的激活期限已过")
 		}
 		_, err := tx.ExecContext(ctx, `SELECT campaign_issue($1,$2,$3,NULL,NULL,$4,$5,$6)`, cid, g.UserID, g.Count, actor, key, g.Note)
 		return err

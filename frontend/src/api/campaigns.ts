@@ -6,13 +6,15 @@ export interface CardSpec {
   hours: number
   cap: number | null
 }
-export interface Rules extends CardSpec {
-  name: string
-  start: string
-  end: string
+export interface CardTerms extends CardSpec {
   days: number
   valid_from?: string
   valid_to?: string
+}
+export interface Rules extends CardTerms {
+  name: string
+  start: string
+  end: string
   payment: number
   qq: boolean
   group: string
@@ -53,6 +55,7 @@ export interface Report {
   saved: number
 }
 export interface ModelCard extends CardSpec {
+  manual_spec?: CardTerms | null
   id: number
   user_id: number
   issuer_id?: number
@@ -99,8 +102,8 @@ export const campaignAPI = {
   async save(data: Campaign) {
     return (await apiClient.post<{ id: number }>('/admin/campaigns', data)).data
   },
-  grant: (id: number, data: { user_id: number; count: number; version: number; note: string }, key: string) =>
-    apiClient.post(`/admin/campaigns/${id}/grant`, data, { headers: { 'Idempotency-Key': key } }),
+  grant: (data: { user_id: number; count: number; card: CardTerms; note: string }, key: string) =>
+    apiClient.post('/admin/campaigns/grant', data, { headers: { 'Idempotency-Key': key } }),
   review: (id: number, data: { approve: boolean; qq: string; pin: string; reason: string }) =>
     apiClient.post(`/admin/campaigns/members/${id}/review`, data),
   code: (id: number) => apiClient.post(`/campaigns/${id}/code`, {}),

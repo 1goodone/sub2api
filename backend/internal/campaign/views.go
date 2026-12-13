@@ -25,7 +25,7 @@ func (s *Service) User(ctx context.Context, uid int64) (json.RawMessage, error) 
  FROM model_campaigns a LEFT JOIN campaign_codes c ON c.campaign_id=a.id AND c.owner_id=$1
  LEFT JOIN campaign_members m ON m.campaign_id=a.id AND m.user_id=$1
  WHERE a.enabled OR c.code IS NOT NULL OR m.id IS NOT NULL ORDER BY a.id DESC),
- 'cards',ARRAY(SELECT to_jsonb(t)-'issue_key'-'issuer_id' FROM model_cards t WHERE user_id=$1 ORDER BY id DESC))`, uid)
+ 'cards',ARRAY(SELECT to_jsonb(t)-'issue_key'-'issuer_id'-'manual_spec' FROM model_cards t WHERE user_id=$1 ORDER BY id DESC))`, uid)
 }
 
 type AdminQuery struct {
@@ -70,9 +70,9 @@ const adminManualTotals = ` || (
  FROM model_cards WHERE campaign_id=(SELECT id FROM chosen) AND code IS NULL
 )`
 
-const adminGrants = ` || jsonb_build_object('manual',ARRAY(
- SELECT to_jsonb(t)-'issue_key' FROM model_cards t WHERE campaign_id=(SELECT id FROM chosen)
- AND code IS NULL ORDER BY id DESC LIMIT $2 OFFSET $3
+const adminGrants = ` || (SELECT jsonb_build_object('manual_total',count(*),'manual_saved',coalesce(sum(used),0))
+ FROM model_cards WHERE code IS NULL) || jsonb_build_object('manual',ARRAY(
+ SELECT to_jsonb(t)-'issue_key' FROM model_cards t WHERE code IS NULL ORDER BY id DESC LIMIT $2 OFFSET $3
 ))`
 
 const adminCodes = ` || (
@@ -100,7 +100,7 @@ func (s *Service) Admin(ctx context.Context, q AdminQuery) (json.RawMessage, err
 	case "codes":
 		return s.dashboard(ctx, adminHeader+adminManualTotals+adminCodes, q.ID, search, limit, offset)
 	case "manual":
-		return s.dashboard(ctx, adminHeader+adminManualTotals+adminGrants, q.ID, limit, offset)
+		return s.dashboard(ctx, adminHeader+adminGrants, q.ID, limit, offset)
 	case "review", "members":
 		return s.dashboard(ctx, adminHeader+adminMembers, q.ID, q.View == "review", strings.ToUpper(strings.TrimSpace(q.Code)), search, limit, offset)
 	default:

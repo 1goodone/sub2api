@@ -45,6 +45,7 @@ func RegisterAdminRoutes(
 		events.GET("", c.Admin)
 		events.POST("", c.Save)
 		events.POST("/members/:id/review", c.Review)
+		events.POST("/grant", c.GrantDirect)
 		events.POST("/:id/grant", c.Grant)
 	}
 	if h.Lottery != nil {

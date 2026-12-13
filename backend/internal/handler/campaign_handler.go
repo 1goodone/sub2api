@@ -98,6 +98,19 @@ func (h *CampaignHandler) Review(c *gin.Context) {
 		return h.service.Review(c.Request.Context(), uid, id, body)
 	})
 }
+func (h *CampaignHandler) GrantDirect(c *gin.Context) {
+	uid, ok := campaignActor(c)
+	if !ok {
+		return
+	}
+	var body campaign.Grant
+	if c.ShouldBindJSON(&body) != nil {
+		response.BadRequest(c, "发卡参数有误")
+		return
+	}
+	campaignResult(c, gin.H{"ok": true}, h.service.Grant(c.Request.Context(), uid, 0, c.GetHeader("Idempotency-Key"), body))
+}
+
 func (h *CampaignHandler) Grant(c *gin.Context) {
 	campaignWrite(c, func(uid, id int64, body campaign.Grant) error {
 		return h.service.Grant(c.Request.Context(), uid, id, c.GetHeader("Idempotency-Key"), body)

@@ -31,6 +31,8 @@ func TestCampaignGrantRequiresSeparatePermission(t *testing.T) {
 	require.True(t, RouteAllowed(reviewer, "POST", "/api/v1/admin/campaigns/members/:id/review"))
 	require.False(t, RouteAllowed(reviewer, "POST", "/api/v1/admin/campaigns/:id/grant"))
 	require.True(t, RouteAllowed(issuer, "POST", "/api/v1/admin/campaigns/:id/grant"))
+	require.True(t, RouteAllowed(issuer, "POST", "/api/v1/admin/campaigns/grant"))
+	require.False(t, RouteAllowed(reviewer, "POST", "/api/v1/admin/campaigns/grant"))
 	require.False(t, RouteAllowed(issuer, "POST", "/api/v1/admin/campaigns"))
 }
 

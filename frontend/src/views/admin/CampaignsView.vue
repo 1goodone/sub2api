@@ -12,7 +12,7 @@
         </div>
       </header>
       <select
-        v-if="data.events.length"
+        v-if="tab !== 2 && data.events.length"
         :value="id"
         class="input max-w-md"
         :disabled="busy"
@@ -28,7 +28,7 @@
         <button
           v-for="(label, i) in ['活动配置', '入群核验', '直接发卡', '按码核算']"
           :key="i"
-          :disabled="busy || (!id && i > 0)"
+          :disabled="busy || (!id && i > 0 && i !== 2)"
           :aria-pressed="tab === i"
           class="border-b-2 pb-3 font-medium disabled:opacity-50"
           :class="tab === i ? 'border-primary-500 text-primary-600' : 'border-transparent'"
@@ -38,7 +38,7 @@
         </button>
       </nav>
       <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
-      <div v-if="id && tab > 0" class="flex flex-wrap items-center justify-between gap-3">
+      <div v-if="tab > 0 && (id || tab === 2)" class="flex flex-wrap items-center justify-between gap-3">
         <form v-if="tab !== 2" class="flex min-w-0 gap-2" @submit.prevent="queryPage(1, search)">
           <input
             v-model.trim="search"
@@ -138,60 +138,7 @@
           </form>
         </section>
       </div>
-      <div v-else-if="selected && tab === 2" class="grid items-start gap-4 md:grid-cols-2">
-        <form class="card space-y-4 p-5" @submit.prevent="grant">
-          <h2 class="text-lg font-semibold">直接发送到卡包</h2>
-          <fieldset class="space-y-3" :disabled="busy || !!receiver">
-            <label class="block"
-              >收卡用户 UID<input v-model.number="uid" class="input" type="number" min="1" required
-            /></label>
-            <label class="block"
-              >发放张数<input v-model.number="qty" class="input" type="number" min="1" max="5" required
-            /></label>
-            <label class="block"
-              >发放原因（用户可见）<input
-                v-model.trim="note"
-                class="input"
-                required
-                maxlength="100"
-                placeholder="例如：开发者体验"
-            /></label>
-          </fieldset>
-          <p>使用当前已保存的活动模板，独立发放，不增加邀请业绩。</p>
-          <div v-if="receiver" class="break-words rounded-lg bg-primary-50 p-3 dark:bg-dark-700">
-            确认发送 {{ qty }} 张给 {{ receiver }}（#{{ uid }}）？
-          </div>
-          <button class="btn btn-primary" :disabled="busy">
-            {{ receiver ? '确认发卡' : '核对收卡用户' }}
-          </button>
-          <button
-            v-if="receiver"
-            type="button"
-            class="btn btn-secondary ml-2"
-            :disabled="busy"
-            @click="receiver = ''"
-          >
-            取消
-          </button>
-        </form>
-        <aside class="card min-w-0 space-y-4 p-5">
-          <ModelTicket
-            :spec="selected.rules"
-            :validity="
-              selected.rules.days
-                ? '领卡后 ' + selected.rules.days + ' 天内激活'
-                : selected.rules.valid_from + ' 至 ' + selected.rules.valid_to
-            "
-          />
-          <p>合计减免{{ selected.rules.cap ? '上限 ' + usd(selected.rules.cap * qty) : '不限额' }}</p>
-          <h2 class="font-semibold">手动发卡 · {{ data.manual_total }} 张</h2>
-          <div v-for="c in data.manual" :key="c.id" class="break-words border-t pt-2 dark:border-dark-700">
-            #{{ c.user_id }} · {{ c.model }} · {{ c.note }} · 已减 {{ usd(c.used) }}<br /><small
-              >{{ dateTime(c.issued_at) }} · 操作员 #{{ c.issuer_id }}</small
-            >
-          </div>
-        </aside>
-      </div>
+      <DirectGrant v-else-if="tab === 2" :data="data" :busy="busy" @granted="queryPage(1)" />
       <section v-else-if="selected" class="card space-y-4 p-4">
         <button v-if="details" class="btn btn-secondary" :disabled="busy" @click="showCodes">
           ← 返回活动码列表
@@ -237,8 +184,8 @@
             </table>
           </div>
           <p>
-            活动达标实付仅计算当前达标的好友，不含手动发卡。手动发放 {{ data.manual_total }} 张，已减
-            {{ usd(data.manual_saved) }}。
+            达标实付只计当前达标的好友。独立发卡请到「直接发卡」查询。原活动手动发放
+            {{ data.manual_total }} 张，已减 {{ usd(data.manual_saved) }}。
           </p>
           <p v-if="!data.codes.length">暂无匹配的活动码</p>
         </template>
@@ -264,9 +211,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import CampaignEditor from '@/components/campaigns/CampaignEditor.vue'
-import ModelTicket from '@/components/campaigns/ModelTicket.vue'
+import DirectGrant from '@/components/campaigns/DirectGrant.vue'
 import { campaignAPI, usd, dateTime, stage, type Campaign, emptyCampaignAdmin } from '@/api/campaigns'
-import { getById } from '@/api/admin/users'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
@@ -323,11 +269,6 @@ watch(review, () => {
   checked.value = false
   reason.value = ''
 })
-const uid = ref<number>(),
-  qty = ref(1),
-  note = ref(''),
-  receiver = ref('')
-let key = ''
 const clone = (v: Campaign): Campaign => JSON.parse(JSON.stringify(v))
 function create(copy: boolean) {
   const a = copy && selected.value ? clone(selected.value) : fresh()
@@ -339,7 +280,6 @@ function create(copy: boolean) {
   details.value = false
   keyword.value = filter.value = search.value = ''
   error.value = ''
-  receiver.value = ''
 }
 async function run(work: () => Promise<void>) {
   if (busy.value) return
@@ -372,19 +312,13 @@ async function sync(cid: number, options: PageRequest = {}) {
   const result = await campaignAPI.admin(cid, view, current, term, code ?? '')
   const changed =
     cid !== id.value || selected.value?.version !== result.events.find((a) => a.id === cid)?.version
-  if (changed || target !== tab.value) receiver.value = ''
-  if (cid !== id.value) {
-    uid.value = undefined
-    note.value = ''
-    qty.value = 1
-  }
   data.value = result
   tab.value = target
   page.value = current
   keyword.value = search.value = term
   details.value = code !== undefined
   filter.value = code ?? ''
-  id.value = cid || result.events[0]?.id || 0
+  id.value = cid || (target === 2 || !options.refreshDraft ? 0 : result.events[0]?.id || 0)
   if (selected.value && (changed || options.refreshDraft)) draft.value = clone(selected.value)
 }
 const load = (cid: number) => run(() => sync(cid, { refreshDraft: true }))
@@ -415,30 +349,6 @@ const decide = (approve: boolean) =>
     })
     app.showSuccess(approve ? '核验通过，已更新邀请进度' : '已退回')
     await sync(id.value, { page: data.value.members.length === 1 ? Math.max(1, page.value - 1) : page.value })
-  })
-const grant = () =>
-  run(async () => {
-    if (!uid.value || !selected.value) return
-    if (!receiver.value) {
-      const u = await getById(uid.value)
-      if (u.status !== 'active') throw new Error('该用户不可收卡')
-      key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
-        v.toString(16).padStart(2, '0'),
-      ).join('')
-      receiver.value = u.email || u.username || String(u.id)
-      return
-    }
-    await campaignAPI.grant(
-      id.value,
-      { user_id: uid.value, count: qty.value, note: note.value, version: selected.value.version },
-      key,
-    )
-    receiver.value = ''
-    uid.value = undefined
-    note.value = ''
-    qty.value = 1
-    app.showSuccess('卡券已发送')
-    await sync(id.value, { page: 1 })
   })
 onMounted(() => load(0))
 </script>
