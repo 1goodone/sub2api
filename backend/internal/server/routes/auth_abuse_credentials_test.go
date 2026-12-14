@@ -137,7 +137,7 @@ func TestAuthRoutesCountCredentialFailures(t *testing.T) {
 				require.Equal(t, tc.status, w.Code)
 				require.Contains(t, w.Body.String(), tc.reason)
 			}
-			w := request("/api/v1/auth/register", `{}`)
+			w := request("/api/v1/auth/login", `{}`)
 			require.Equal(t, http.StatusTooManyRequests, w.Code)
 			require.Equal(t, "3600", w.Header().Get("Retry-After"))
 		})

@@ -114,7 +114,7 @@ func TestAuthRoutesRateLimitFailCloseWhenRedisUnavailable(t *testing.T) {
 	}
 }
 
-func TestAuthRoutesBanLoginSprayBeforeRegisterHandler(t *testing.T) {
+func TestAuthRoutesLoginBanDoesNotBlockSignup(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -136,10 +136,12 @@ func TestAuthRoutesBanLoginSprayBeforeRegisterHandler(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		require.Equal(t, http.StatusUnauthorized, request("192.0.2.1:1234", "/api/v1/auth/login").Code)
 	}
-	w := request("192.0.2.1:1234", "/api/v1/auth/register")
+	w := request("192.0.2.1:1234", "/api/v1/auth/login")
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.Equal(t, "3600", w.Header().Get("Retry-After"))
-	require.Equal(t, http.StatusBadRequest, request("192.0.2.2:1234", "/api/v1/auth/register").Code)
+	for _, path := range []string{"register", "send-verify-code", "oauth/pending/send-verify-code"} {
+		require.Equal(t, http.StatusBadRequest, request("192.0.2.1:1234", "/api/v1/auth/"+path).Code, path)
+	}
 	require.Equal(t, http.StatusBadRequest, request("192.0.2.1:1234", "/api/v1/auth/refresh").Code, "banned IP still reaches refresh validation")
 	require.Equal(t, http.StatusOK, request("192.0.2.1:1234", "/api/v1/auth/logout").Code)
 	mr.SetError("unavailable")

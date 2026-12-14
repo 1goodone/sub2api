@@ -25,7 +25,7 @@ func newAbuseTestRouter(t *testing.T, client *redis.Client, status *int) *gin.En
 	// spoofed headers when the peer is not a configured trusted proxy.
 	router.Use(func(c *gin.Context) { ippkg.SetLegacyForwardedIPTrust(c, true) })
 	router.Use(AuthAbuseGuard(client))
-	for _, path := range []string{"/auth/login", "/auth/login/2fa", "/auth/oauth/pending/bind-login", "/auth/passkey/login/finish", "/auth/register", "/auth/refresh", "/auth/logout"} {
+	for _, path := range []string{"/auth/login", "/auth/login/2fa", "/auth/oauth/pending/bind-login", "/auth/passkey/login/finish", "/auth/register", "/auth/send-verify-code", "/auth/oauth/google/callback", "/auth/refresh", "/auth/logout"} {
 		router.POST(path, func(c *gin.Context) {
 			key, enabled := authguard.RegistrationIP(c.Request.Context())
 			require.Equal(t, c.FullPath() != "/auth/refresh" && c.FullPath() != "/auth/logout", enabled)
@@ -98,7 +98,10 @@ func TestAuthAbuseBanAcrossCredentialsAndInstances(t *testing.T) {
 		require.Equal(t, status, abuseRequest(router, "192.0.2.1:1234", paths[i%len(paths)]).Code)
 	}
 	status = http.StatusOK
-	w := abuseRequest(secondInstance, "192.0.2.1:5678", "/auth/register")
+	for _, path := range []string{"/auth/register", "/auth/send-verify-code", "/auth/oauth/google/callback"} {
+		require.Equal(t, http.StatusOK, abuseRequest(secondInstance, "192.0.2.1:5678", path).Code, path)
+	}
+	w := abuseRequest(secondInstance, "192.0.2.1:5678", "/auth/oauth/pending/bind-login")
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.Equal(t, "3600", w.Header().Get("Retry-After"))
 	require.Equal(t, http.StatusOK, abuseRequest(router, "192.0.2.2:1234", "/auth/login").Code)

@@ -115,7 +115,7 @@ func TestAuthAbuseIPRiskDisabledPreservesLoginLimitSwitch(t *testing.T) {
 				want = 429
 			}
 			require.Equal(t, want, request("/api/v1/auth/login"))
-			require.Equal(t, 429, request("/api/v1/auth/register"))
+			require.Equal(t, 200, request("/api/v1/auth/register"))
 			require.Equal(t, []string{key}, server.Keys(), "disabled IP risk must not create counters or events")
 		})
 	}

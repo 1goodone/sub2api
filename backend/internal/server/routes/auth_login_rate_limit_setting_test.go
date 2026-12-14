@@ -64,7 +64,14 @@ func TestAuthRoutesLoginRateLimitSettingBypassesBothLayers(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{banKey}, mr.Keys(), "disabled requests must not count or clear an existing ban")
-	require.Equal(t, http.StatusTooManyRequests, loginLimitRequest(router, "register").Code)
+	for _, path := range []string{"register", "send-verify-code"} {
+		for i := 0; i < 5; i++ {
+			require.Equal(t, http.StatusBadRequest, loginLimitRequest(router, path).Code, path)
+		}
+		w := loginLimitRequest(router, path)
+		require.Equal(t, http.StatusTooManyRequests, w.Code, path)
+		require.Equal(t, "60", w.Header().Get("Retry-After"), "only the route's own limit applies")
+	}
 
 	// Re-enable on the same router: the existing ban immediately applies again.
 	repo.value = "true"

@@ -44,7 +44,7 @@ end
 return 0
 `)
 
-// AuthAbuseGuard protects credential/signup endpoints and enables database signup
+// AuthAbuseGuard protects credential checks and enables database signup
 // accounting for every creation path, including OAuth callbacks/completion.
 // It deliberately uses the trusted proxy chain, never legacy raw-header trust.
 func AuthAbuseGuard(client *redis.Client) gin.HandlerFunc {
@@ -67,22 +67,21 @@ func AuthAbuseGuardWithOptions(client *redis.Client, opts AuthAbuseGuardOptions)
 			return
 		}
 		address := ippkg.GetTrustedClientIP(c)
-		key := authguard.IPKey(address)
 		if opts.RegistrationIPLimitEnabled == nil || opts.RegistrationIPLimitEnabled(c) {
 			c.Request = c.Request.WithContext(authguard.WithRegistrationIP(c.Request.Context(), address))
 		}
-		// The configurable guard owns bans and whitelist decisions in enforce
-		// mode (and for whitelisted clients); retain registration accounting and
-		// the existing per-route limits.
-		if iprisk.Managed(c) {
+		// Signup, verification codes and OAuth callbacks keep their own limits
+		// but must not inherit a login failure ban from a shared IP.
+		credentialAttempt := isCredentialAttempt(c)
+		if !credentialAttempt && !strings.HasSuffix(c.FullPath(), "/passkey/login/begin") {
 			c.Next()
 			return
 		}
-		if (isCredentialAttempt(c) || strings.HasSuffix(c.FullPath(), "/passkey/login/begin")) &&
-			opts.LoginRateLimitEnabled != nil && !opts.LoginRateLimitEnabled(c) {
+		if iprisk.Managed(c) || (opts.LoginRateLimitEnabled != nil && !opts.LoginRateLimitEnabled(c)) {
 			c.Next()
 			return
 		}
+		key := authguard.IPKey(address)
 		if key == "" || client == nil {
 			abortRateLimit(c, time.Minute)
 			return
@@ -100,7 +99,7 @@ func AuthAbuseGuardWithOptions(client *redis.Client, opts AuthAbuseGuardOptions)
 		}
 
 		c.Next()
-		if !isCredentialAttempt(c) || !isCredentialFailure(c) {
+		if !credentialAttempt || !isCredentialFailure(c) {
 			return
 		}
 		// Preserve failure history across successful logins so a known valid
