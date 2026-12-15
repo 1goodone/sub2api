@@ -15,6 +15,31 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestGPT63WSOAuthReplayPromptPrefix(t *testing.T) {
+	body := []byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"role":"user","content":"continue"}]}`)
+	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	for _, disabled := range []bool{false, true} {
+		svc := &OpenAIGatewayService{cfg: &config.Config{}}
+		svc.cfg.Gateway.DisableGPT63PromptPrefix = disabled
+		r := &openAIAgentRecoveryRequest{
+			omittedHistory: true, inputDigest: openAIAgentRecoveryInputDigest(body),
+			replayControlsDigest: openAI409ControlsDigest(body),
+		}
+		ctx := context.WithValue(context.Background(), openAIAgentRecoveryContextKey{}, r)
+		manager := newOpenAIWSAgentRecovery(svc, ctx, nil)
+		wire, err := manager.prepareReadable(account, body)
+		require.NoError(t, err)
+		require.Len(t, gjson.GetBytes(wire, "input").Array(), 1)
+		instructions := gjson.GetBytes(wire, "instructions")
+		require.Equal(t, gjson.String, instructions.Type)
+		if disabled {
+			require.True(t, instructions.String() == defaultCodexSynthInstructions("gpt-6.3-astra"), "rollback must restore the legacy WS default")
+		} else {
+			require.Empty(t, instructions.String())
+		}
+	}
+}
+
 func TestOpenAI409WSUnsentTurnBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -654,9 +654,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			upstreamModel = compactModel
 		}
 	}
+	promptOpts := codexOAuthTransformOptions{IsCompact: isCompactRequest, DisableGPT63PromptPrefix: s.disableGPT63PromptPrefix()}
 	instructionsEmpty := requestView.InstructionsEmpty
 	recovery := openAIAgentRecoveryFromContext(ctx)
-	if instructionsEmpty && account.UsesOpenAICodexProtocol() && normalizeOpenAIGPT62Model(upstreamModel) == "" && !compatMessagesBridge && !nativeCNResponses && (recovery == nil || !recovery.omittedHistory) {
+	if instructionsEmpty && account.UsesOpenAICodexProtocol() && !promptOpts.useInputPrompt(upstreamModel) && !compatMessagesBridge && !nativeCNResponses && (recovery == nil || !recovery.omittedHistory) {
 		markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
 	}
 	if billingModel != requestedModel {
@@ -771,8 +772,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		readableReplay := false
 		preserveNamespaceSearch := account.IsOpenAIOAuthLike() && wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2
+		promptOpts.IsCodexCLI = isCodexCLI
+		promptOpts.ResponsesLite = responsesLite
+		promptOpts.PreserveHTTPNamespaceSearchHistory = preserveNamespaceSearch
 		if recovery := openAIAgentRecoveryFromContext(ctx); recovery != nil && recovery.omittedHistory {
-			if err := prepareOpenAI409OAuthReplay(ctx, c, decoded, codexOAuthTransformOptions{IsCompact: isCompactRequest, ResponsesLite: responsesLite, PreserveHTTPNamespaceSearchHistory: preserveNamespaceSearch}); err != nil {
+			if err := prepareOpenAI409OAuthReplay(ctx, c, decoded, promptOpts); err != nil {
 				return nil, err
 			}
 			readableReplay = true
@@ -784,30 +788,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			requestView.TextFormatType,
 			"json_object",
 		)
-		codexResult := codexTransformResult{}
+		promptOpts.SkipDefaultInstructions = compatMessagesBridge || readableReplay
+		promptOpts.PreserveToolCallIDs = compatMessagesBridge
+		promptOpts.PreserveReadableReplay = readableReplay || openAIAgentRecoveryPreservesHistory(ctx)
+		promptOpts.OmitPromotedSystemMessagesFromInput = omitPromotedSystemMessages
+		codexResult := applyCodexOAuthTransformWithOptions(decoded, promptOpts)
 		if compatMessagesBridge {
-			codexResult = applyCodexOAuthTransformWithOptions(decoded, codexOAuthTransformOptions{
-				IsCodexCLI:                          isCodexCLI,
-				IsCompact:                           isCompactRequest,
-				SkipDefaultInstructions:             true,
-				PreserveToolCallIDs:                 true,
-				PreserveReadableReplay:              readableReplay || openAIAgentRecoveryPreservesHistory(ctx),
-				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
-				ResponsesLite:                       responsesLite,
-				PreserveHTTPNamespaceSearchHistory:  preserveNamespaceSearch,
-			})
 			ensureCodexOAuthInstructionsField(decoded)
 			markDecodedModified()
-		} else {
-			codexResult = applyCodexOAuthTransformWithOptions(decoded, codexOAuthTransformOptions{
-				IsCodexCLI:                          isCodexCLI,
-				IsCompact:                           isCompactRequest,
-				SkipDefaultInstructions:             readableReplay,
-				PreserveReadableReplay:              readableReplay || openAIAgentRecoveryPreservesHistory(ctx),
-				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
-				ResponsesLite:                       responsesLite,
-				PreserveHTTPNamespaceSearchHistory:  preserveNamespaceSearch,
-			})
 		}
 		if codexResult.Error != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": codexResult.Error.Error()}})
