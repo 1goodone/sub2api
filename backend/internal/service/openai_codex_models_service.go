@@ -210,9 +210,9 @@ func (s *OpenAIGatewayService) MergeGroupConfiguredCodexModels(
 		}
 		changed = true
 	}
-	body, restricted, err := restrictExcelBPSCodexModelsManifest(body, catalog, group)
+	body, restricted, err := applyCodexRouteCapabilities(body, catalog, group)
 	if err != nil {
-		return fmt.Errorf("restrict group BPS capabilities: %w", err)
+		return fmt.Errorf("apply group Codex capabilities: %w", err)
 	}
 	changed = changed || restricted
 	filtered, retired, err := filterRetiredOpenAIPublicModelsBody(body, catalog, true)
@@ -673,7 +673,7 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 	if openai.IsGPT63AstraModelSpelling(modelID) {
 		levels = append(levels, configuredCodexReasoningLevel{
 			Effort:      "persistent",
-			Description: "Keep working on long-running tasks",
+			Description: configuredCodexReasoningLevelDescription("persistent"),
 		})
 	}
 	if openai.IsGPT61TerraModelSpelling(modelID) {
@@ -981,7 +981,7 @@ func buildCodexModelsManifestForAccounts(
 	}
 	// Conflicting aliases can intentionally omit synced metadata. Do not let
 	// the bundled Astra defaults reintroduce v2 for a possible BPS route.
-	body, _, err = restrictExcelBPSCodexModelsManifest(body, accounts, group)
+	body, _, err = applyCodexRouteCapabilities(body, accounts, group)
 	return body, err
 }
 

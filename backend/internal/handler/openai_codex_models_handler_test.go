@@ -20,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 type codexModelsFailoverAccountRepo struct {
@@ -768,6 +769,45 @@ func newPinnedCodexTestHandler(accounts []service.Account, upstream *codexModels
 
 func performPinnedCodexModelsRequest(t *testing.T, handler *OpenAIGatewayHandler, group *service.Group, etag string) *httptest.ResponseRecorder {
 	return performCodexModelsRequestForGroup(t, handler, group, etag)
+}
+
+func TestCodexModelsPersistentVisibility(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, source := range []string{"synced", "pinned", "scheduled"} {
+		t.Run(source, func(t *testing.T) {
+			account := newPinnedCodexAccount(1, service.StatusActive, true, false)
+			group := &service.Group{ID: 77, Platform: service.PlatformOpenAI}
+			if source == "synced" {
+				account.Credentials["model_mapping"] = map[string]any{model: model}
+				reasoning := true
+				account.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{
+					Models: map[string]service.UpstreamModelMetadata{model: {
+						ID: model, Reasoning: &reasoning, DefaultReasoningLevel: "low",
+						SupportedReasoningLevels: []string{"low", "ultra", "persistent"},
+					}},
+				})
+			} else if source == "pinned" {
+				group.CodexModelsManifestConfig = service.GroupCodexModelsManifestConfig{Enabled: true, AccountIDs: []int64{1}}
+			}
+			upstream := &codexModelsPinnedHTTPUpstream{bodies: map[int64]string{
+				1: `{"models":[{"slug":"gpt-6.3-astra","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"}]},{"slug":"gpt-6-astra","supported_reasoning_levels":[{"effort":"ultra"}]}]}`,
+			}}
+			h := newPinnedCodexTestHandler([]service.Account{account}, upstream, 3)
+			first := performCodexModelsRequestForGroup(t, h, group, "")
+			require.Equal(t, http.StatusOK, first.Code)
+			entry := gjson.Get(first.Body.String(), `models.#(slug=="gpt-6.3-astra")`)
+			require.Equal(t, "low", entry.Get("default_reasoning_level").String())
+			require.JSONEq(t, `["low","ultra","persistent"]`, entry.Get("supported_reasoning_levels.#.effort").Raw)
+			require.False(t, gjson.Get(first.Body.String(), `models.#(slug=="gpt-6-astra").supported_reasoning_levels.#(effort=="persistent")`).Exists())
+			etag := first.Header().Get("ETag")
+			require.NotEmpty(t, etag)
+			require.Equal(t, http.StatusNotModified, performCodexModelsRequestForGroup(t, h, group, etag).Code)
+			group.MaxReasoningEffort = "ultra"
+			limited := performCodexModelsRequestForGroup(t, h, group, etag)
+			require.Equal(t, http.StatusOK, limited.Code)
+			require.JSONEq(t, `["low","ultra"]`, gjson.Get(limited.Body.String(), `models.#(slug=="gpt-6.3-astra").supported_reasoning_levels.#.effort`).Raw)
+		})
+	}
 }
 
 func TestCodexModelsPinnedAccountsMergeUnionWithoutScheduler(t *testing.T) {

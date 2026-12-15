@@ -9,6 +9,38 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestPersistentReasoningCatalogRoutes(t *testing.T) {
+	const slug = "gpt-6.3-astra"
+	const body = `{"models":[{"slug":"gpt-6.3-astra","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"persistent"}]}]}`
+	_, metadata, err := extractUpstreamModelCatalog([]byte(body), false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"low", "persistent"}, metadata[slug].SupportedReasoningLevels)
+	for _, tc := range []struct {
+		name, target string
+		chat, deny   bool
+	}{
+		{"legacy", "gpt-6-astra", false, false},
+		{"chat", slug, true, false},
+		{"denied", slug, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := Account{
+				ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+				Credentials: map[string]any{"model_mapping": map[string]any{slug: tc.target}},
+				Extra:       map[string]any{"openai_responses_supported": !tc.chat},
+			}
+			group := &Group{ID: 1, Platform: PlatformOpenAI}
+			if tc.deny {
+				group.ReasoningEffortMappings = []ReasoningEffortMapping{{From: "persistent", To: "deny"}}
+			}
+			out, changed, err := applyCodexRouteCapabilities([]byte(body), []Account{account}, group)
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.JSONEq(t, `["low"]`, gjson.GetBytes(out, "models.0.supported_reasoning_levels.#.effort").Raw)
+		})
+	}
+}
+
 func TestPersistentReasoningResponses(t *testing.T) {
 	body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"persistent","summary":"auto"},"input":"test"}`)
 	out, changed, err := ApplyAPIKeyOpenAIReasoningEffortPolicy(body, "", "", nil, "")

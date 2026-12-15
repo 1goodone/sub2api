@@ -107,13 +107,13 @@ func TestExcelBPSManifestRestrictionPreservesNativeModels(t *testing.T) {
 	native.Extra["openai_excel_bps"] = false
 	group := &Group{ID: 11, Platform: PlatformOpenAI, ModelRoutingEnabled: true, ModelRouting: map[string][]int64{"public-astra": {301}}}
 	for _, accounts := range [][]Account{{native}, {bps, native}} {
-		result, changed, err := restrictExcelBPSCodexModelsManifest(body, accounts, group)
+		result, changed, err := applyCodexRouteCapabilities(body, accounts, group)
 		require.NoError(t, err)
 		require.False(t, changed)
 		require.True(t, bytes.Equal(body, result))
 	}
 	bps.Extra["openai_excel_bps_models"] = []string{}
-	result, changed, err := restrictExcelBPSCodexModelsManifest(body, []Account{bps}, nil)
+	result, changed, err := applyCodexRouteCapabilities(body, []Account{bps}, nil)
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Equal(t, body, result)
