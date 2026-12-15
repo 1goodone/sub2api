@@ -44,7 +44,7 @@
             v-model.trim="search"
             maxlength="64"
             class="input min-w-0"
-            :placeholder="tab === 3 && !details ? '搜索邀请人 UID 或活动码' : '搜索用户 UID 或活动码'"
+            :placeholder="tab === 3 && !details ? '搜索邀请人 UID 或活动码' : '搜索受邀人 UID 或活动码'"
             aria-label="搜索 UID 或活动码"
           />
           <button :disabled="busy" class="btn btn-secondary shrink-0">搜索</button>
@@ -76,7 +76,7 @@
       <CampaignEditor v-else-if="tab === 0" v-model="draft" :busy="busy" @save="save" />
       <div v-else-if="selected && tab === 1" class="grid items-start gap-5 md:grid-cols-5">
         <section class="card space-y-3 p-4 md:col-span-2">
-          <h2 class="font-semibold">待核验 · {{ data.pending }}</h2>
+          <h2 class="font-semibold">{{ keyword ? '搜索结果 · ' + total : '待核验 · ' + data.pending }}</h2>
           <button
             v-for="m in data.members"
             :disabled="busy"
@@ -85,14 +85,34 @@
             :class="review?.id === m.id ? 'border-primary-500 bg-primary-50 dark:bg-dark-700' : ''"
             @click="focus = m.id"
           >
-            <strong>#{{ m.user_id }}</strong> {{ m.qq_mask }}<br />{{ m.code }} · ¥{{ m.paid }}
+            <strong>#{{ m.user_id }}</strong> · {{ stage(m, selected.rules) }} {{ m.qq_mask }}<br />
+            {{ m.code }} · ¥{{ m.paid }}
           </button>
-          <p v-if="!data.members.length">没有匹配的待核验申请</p>
+          <p v-if="!data.members.length" role="status">
+            <template v-if="keyword">本期没有匹配的绑定记录，请核对受邀人 UID 或活动码。</template>
+            <template v-else-if="!selected.rules.qq">本期无需入群核验。</template>
+            <template v-else>暂无待核验申请。用户生成核验码后才会出现在这里，也可搜索 UID 查看进度。</template>
+          </p>
         </section>
         <section v-if="review" class="card space-y-4 p-5 md:col-span-3">
-          <h2 class="font-semibold">受邀用户 #{{ review.user_id }} · QQ {{ review.qq_mask }}</h2>
+          <h2 class="font-semibold">
+            受邀用户 #{{ review.user_id }}<span v-if="review.qq_mask"> · QQ {{ review.qq_mask }}</span>
+          </h2>
           <p>邀请人 #{{ review.owner_id }} · {{ review.code }} · 已实付 ¥{{ review.paid }}</p>
-          <p v-if="!selected.enabled" class="text-orange-600">活动已停用，重新启用后可继续核验。</p>
+          <div v-if="review.review !== 'pending'" class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
+            <p v-if="review.reason">退回原因：{{ review.reason }}</p>
+            <p v-if="!selected.rules.qq">本期无需入群核验，实付达标后自动计入邀请。</p>
+            <p v-else-if="review.review === 'approved'">入群核验已通过，{{ stage(review, selected.rules) }}。</p>
+            <p v-else-if="!selected.enabled">活动已停用，暂时无法提交申请。</p>
+            <p v-else-if="today(0) > selected.rules.end">活动已结束，无法再提交申请。</p>
+            <p v-else-if="review.paid < selected.rules.payment">
+              实付满 ¥{{ selected.rules.payment }} 后才能提交入群核验。
+            </p>
+            <p v-else>
+              充值已达标。请受邀人在「活动中心 → 活动大厅」第 3 步填写入群 QQ，点击「生成核验码」后私信群管理员。收到后刷新本页。
+            </p>
+          </div>
+          <p v-else-if="!selected.enabled" class="text-orange-600">活动已停用，重新启用后可继续核验。</p>
           <p v-else-if="review.duplicate" class="text-orange-600">QQ 号已关联其他通过记录，请退回。</p>
           <p v-else-if="review.paid < selected.rules.payment" class="text-orange-600">
             当前实付不足，请检查退款情况。
@@ -124,6 +144,7 @@
             <button class="btn btn-primary" :disabled="busy || !checked">核验通过</button>
           </form>
           <form
+            v-if="review.review === 'pending'"
             class="flex flex-wrap gap-2 border-t pt-4 dark:border-dark-700"
             @submit.prevent="decide(false)"
           >
@@ -199,7 +220,7 @@
           >
             <span>用户 #{{ m.user_id }} · {{ m.code }} · {{ dateTime(m.bound_at) }}</span
             ><span
-              >¥{{ m.paid }} · {{ stage(m) }} {{ m.reviewed_by ? ' · 操作员 #' + m.reviewed_by : '' }}</span
+              >¥{{ m.paid }} · {{ stage(m, selected.rules) }} {{ m.reviewed_by ? ' · 操作员 #' + m.reviewed_by : '' }}</span
             >
           </div>
           <p v-if="!data.members.length">暂无填码记录</p>
@@ -347,7 +368,7 @@ const save = (a: Campaign) =>
   })
 const decide = (approve: boolean) =>
   run(async () => {
-    if (!review.value || (approve && !checked.value)) return
+    if (review.value?.review !== 'pending' || (approve && !checked.value)) return
     await campaignAPI.review(review.value.id, {
       approve,
       qq: approve ? qq.value : '',

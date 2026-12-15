@@ -60,14 +60,18 @@ const adminMembers = ` || (
  WITH filtered AS NOT MATERIALIZED (
    SELECT id,user_id,code,campaign_id,paid,review,reason,qq_mask,bound_at,reviewed_by,qualified,qq_hash
    FROM campaign_members WHERE campaign_id=(SELECT id FROM chosen)
-     AND (NOT $2::boolean OR review='pending') AND ($3='' OR code=$3)
-     AND ($4='' OR strpos(user_id::text,$4)>0 OR strpos(code,$4)>0)
+     AND ($3='' OR code=$3)
+     AND CASE
+       WHEN $4='' THEN NOT $2::boolean OR review='pending'
+       WHEN $2 AND $4 ~ '^[0-9]+$' THEN user_id::text=$4
+       ELSE strpos(user_id::text,$4)>0 OR strpos(code,$4)>0
+     END
  ), page AS MATERIALIZED (SELECT * FROM filtered ORDER BY id DESC LIMIT $5 OFFSET $6)
  SELECT jsonb_build_object('total',(SELECT count(*) FROM filtered),
    'members',ARRAY(SELECT (to_jsonb(p)-'qq_hash') || jsonb_build_object(
      'owner_id',c.owner_id,
-     'qualified_count',CASE WHEN $2 THEN (SELECT count(*) FROM campaign_members v WHERE v.code=p.code AND v.qualified) END,
-     'duplicate',$2 AND EXISTS(SELECT 1 FROM campaign_members d WHERE d.campaign_id=p.campaign_id
+     'qualified_count',CASE WHEN $2 AND p.review='pending' THEN (SELECT count(*) FROM campaign_members v WHERE v.code=p.code AND v.qualified) END,
+     'duplicate',$2 AND p.review='pending' AND EXISTS(SELECT 1 FROM campaign_members d WHERE d.campaign_id=p.campaign_id
        AND d.review='approved' AND d.qq_hash=p.qq_hash))
     FROM page p JOIN campaign_codes c ON c.code=p.code ORDER BY p.id DESC))
 )`

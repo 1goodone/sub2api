@@ -85,6 +85,32 @@ func TestCampaignLifecycle(t *testing.T) {
 		order(u, 20)
 		require.Error(t, svc.Submit(ctx, u, cid, "123456"))
 		oid := order(u, 40)
+		if i == 1 {
+			// Paid but no QQ submitted: searchable by UID, not yet actionable.
+			var result struct {
+				Pending, Total int
+				Members        []struct {
+					ID     int64
+					UserID int64 `json:"user_id"`
+					Review string
+				}
+			}
+			query := campaign.AdminQuery{ID: cid, View: "review"}
+			queue, err := svc.Admin(ctx, query)
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(queue, &result))
+			require.Empty(t, result.Members)
+			query.Search = fmt.Sprint(u)
+			found, err := svc.Admin(ctx, query)
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(found, &result))
+			require.Zero(t, result.Pending)
+			require.Equal(t, 1, result.Total)
+			require.Len(t, result.Members, 1)
+			require.Equal(t, u, result.Members[0].UserID)
+			require.Equal(t, "none", result.Members[0].Review)
+			require.Error(t, svc.Review(ctx, owner, result.Members[0].ID, campaign.Review{Reason: "未在群内"}))
+		}
 		if i == 5 {
 			last = oid
 		}
@@ -100,6 +126,7 @@ func TestCampaignLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, string(admin), pin)
 		require.NotContains(t, string(admin), "qq_hash")
+		require.Contains(t, string(admin), `"review": "pending"`)
 		user, err := svc.User(ctx, u)
 		require.NoError(t, err)
 		require.Contains(t, string(user), pin)

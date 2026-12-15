@@ -178,10 +178,11 @@ export function cardStatus(c: ModelCard, now: number) {
   if (Date.parse(c.valid_until) <= now) return '已过期'
   return Date.parse(c.valid_from) > now ? '未到激活期' : '待激活'
 }
-export function stage(m: Application) {
+export function stage(m: Application, rules: Rules) {
   if (m.qualified) return '已达标'
   if (m.review === 'pending') return '待核验'
   if (m.review === 'rejected') return '待补正'
   if (m.review === 'approved') return '实付不足'
+  if (rules.qq && m.paid >= rules.payment) return '待提交 QQ'
   return '待达标'
 }

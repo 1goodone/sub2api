@@ -46,7 +46,7 @@
               <template v-if="tab === 0">
                 <section class="space-y-3">
                   <h3 class="font-semibold">1 填写本期活动邀请码</h3>
-                  <p v-if="member">已绑定 {{ member.code }} · {{ stage(member) }}</p>
+                  <p v-if="member">已绑定 {{ member.code }} · {{ stage(member, event.rules) }}</p>
                   <form
                     v-else-if="event.open"
                     class="space-y-2"
@@ -85,12 +85,13 @@
                 <section v-if="event.rules.qq" class="space-y-3">
                   <h3 class="font-semibold">3 加入 QQ 群 {{ event.rules.group }}</h3>
                   <template v-if="member?.pin">
-                    <p>请使用 {{ member.qq_mask }} 私信群管理员，发送下方一次性核验码。请勿发到群内。</p>
+                    <p>请用 QQ {{ member.qq_mask }} 私信群管理员，发送以下信息。请勿发到群内。</p>
+                    <p class="font-mono">{{ verificationMessage }}</p>
                     <button
-                      class="btn btn-secondary font-mono"
-                      @click="copyToClipboard(member.pin, '核验码已复制')"
+                      class="btn btn-secondary"
+                      @click="copyToClipboard(verificationMessage, '核验信息已复制')"
                     >
-                      {{ member.pin }} · 复制
+                      复制私信内容
                     </button>
                   </template>
                   <form
@@ -99,6 +100,9 @@
                     @submit.prevent="execute(() => campaignAPI.submit(id, qq), '已生成核验码')"
                   >
                     <p v-if="member.reason" class="text-orange-600">退回原因：{{ member.reason }}</p>
+                    <p v-if="member.paid >= event.rules.payment">
+                      充值已达标。入群后填写本人 QQ，点「生成核验码」提交申请，再私信群管理员。
+                    </p>
                     <div v-if="member.paid >= event.rules.payment" class="flex flex-wrap gap-2">
                       <input
                         v-model.trim="qq"
@@ -134,7 +138,7 @@
                   生成我的活动码
                 </button>
                 <p>
-                  请好友在「参加活动」填写专属码，实付满 ¥{{ event.rules.payment
+                  请好友在「活动大厅」填写专属码，实付满 ¥{{ event.rules.payment
                   }}{{ event.rules.qq ? ' 并通过 QQ 群核验' : '' }}。本期活动独立于注册邀请码和推广返利。
                 </p>
                 <h3 class="font-semibold">有效邀请 {{ event.qualified }} 人</h3>
@@ -226,10 +230,12 @@ import {
 } from '@/api/campaigns'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const { copyToClipboard } = useClipboard()
 const app = useAppStore()
+const auth = useAuthStore()
 const spend = ref<SpendProgress[]>([])
 const events = ref<UserCampaign[]>([]),
   cards = ref<ModelCard[]>([])
@@ -243,6 +249,9 @@ const code = ref(''),
   now = ref(Date.now())
 const event = computed(() => events.value.find((e) => e.id === id.value))
 const member = computed(() => event.value?.member)
+const verificationMessage = computed(() =>
+  [auth.user?.id && `UID：${auth.user.id}`, `核验码：${member.value?.pin}`].filter(Boolean).join('，'),
+)
 let offset = 0
 let timer: number
 const status = (c: ModelCard) => cardStatus(c, now.value)
