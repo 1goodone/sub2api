@@ -11,6 +11,9 @@
         </p>
       </div>
 
+      <p v-if="campaignInvite" role="status" class="text-center text-sm text-primary-700 dark:text-primary-300">
+        好友邀请链接 · 活动有效期内注册自动绑定，无需填写活动码。
+      </p>
       <!-- Registration Disabled Message -->
       <div v-if="lotteryInviteNotice" role="status" class="rounded-lg border border-primary-200 bg-primary-50 p-3 text-sm leading-6 text-primary-800 dark:border-primary-800 dark:bg-primary-950 dark:text-primary-200">
         <p v-if="lotteryInviteName" class="font-semibold">{{ lotteryInviteName }}</p>
@@ -370,6 +373,7 @@
 
 <script setup lang="ts">
 import { computed, ref, reactive, onMounted, onUnmounted, watch } from 'vue'
+import { setCampaignInvite } from '@/utils/campaignInvite'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AuthLayout } from '@/components/layout'
@@ -413,6 +417,10 @@ const LOGIN_AGREEMENT_STORAGE_KEY = 'sub2api_login_agreement_consent'
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const campaignInvite = ref(false)
+watch(() => route.query.campaign, (code) => {
+  campaignInvite.value = !authStore.isAuthenticated && setCampaignInvite(code)
+}, { immediate: true })
 const lotteryVisitLoading = ref(false)
 const lotteryInviteNotice = ref(''), lotteryInviteName = ref('')
 const appStore = useAppStore()

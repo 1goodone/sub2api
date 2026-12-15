@@ -16,6 +16,7 @@ export interface Rules extends CardTerms {
   start: string
   end: string
   payment: number
+  first_recharge?: boolean
   qq: boolean
   group: string
   tiers: { people: number; cards: number }[]
@@ -29,6 +30,7 @@ export interface Campaign {
 }
 export interface Application {
   code: string
+  recharged?: boolean
   qualified: boolean
   review: 'none' | 'pending' | 'approved' | 'rejected'
   qq_mask?: string
@@ -150,7 +152,7 @@ export const campaignAPI = {
     apiClient.post('/admin/campaigns/grant', data, { headers: { 'Idempotency-Key': key } }),
   review: (id: number, data: { approve: boolean; qq: string; pin: string; reason: string }) =>
     apiClient.post(`/admin/campaigns/members/${id}/review`, data),
-  code: (id: number) => apiClient.post(`/campaigns/${id}/code`, {}),
+  code: async (id: number) => (await apiClient.post<{ code: string }>(`/campaigns/${id}/code`, {})).data.code,
   bind: (id: number, code: string) => apiClient.post(`/campaigns/${id}/bind`, { code }),
   submit: (id: number, qq: string) => apiClient.post(`/campaigns/${id}/submit`, { qq }),
   activate: (id: number) => apiClient.post(`/campaigns/cards/${id}/activate`, {}),
@@ -180,6 +182,7 @@ export function cardStatus(c: ModelCard, now: number) {
 }
 export function stage(m: Application, rules: Rules) {
   if (m.qualified) return '已达标'
+  if (rules.first_recharge) return m.recharged ? '首充未达标' : '待首充'
   if (m.review === 'pending') return '待核验'
   if (m.review === 'rejected') return '待补正'
   if (m.review === 'approved') return '实付不足'

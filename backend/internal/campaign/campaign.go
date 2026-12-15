@@ -1,5 +1,5 @@
-// Package campaign owns invitation activities. Its invitation codes and
-// rewards never alter registration, affiliate or lottery state.
+// Package campaign owns invitation activities, separate from signup gates,
+// affiliate rebates and lottery rewards.
 package campaign
 
 import (
@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"regexp"
 	"strings"
@@ -38,13 +39,14 @@ type CardSpec struct {
 
 type Rules struct {
 	CardSpec
-	Name    string  `json:"name"`
-	Start   string  `json:"start"`
-	End     string  `json:"end"`
-	Payment float64 `json:"payment"` // settled CNY, net of refunds
-	QQ      bool    `json:"qq"`
-	Group   string  `json:"group"`
-	Tiers   []Tier  `json:"tiers"`
+	Name          string  `json:"name"`
+	Start         string  `json:"start"`
+	End           string  `json:"end"`
+	Payment       float64 `json:"payment"` // settled CNY, net of refunds
+	FirstRecharge bool    `json:"first_recharge,omitempty"`
+	QQ            bool    `json:"qq"`
+	Group         string  `json:"group"`
+	Tiers         []Tier  `json:"tiers"`
 }
 
 type Activity struct {
@@ -101,6 +103,14 @@ func (r *Rules) validate() error {
 	}
 	if !amountOK(r.Payment) || r.Payment <= 0 {
 		return invalid("请检查充值门槛和减免上限，金额最多两位小数")
+	}
+	if r.FirstRecharge {
+		r.QQ = false
+		r.Tiers = []Tier{}
+		if r.Group != "" && !qqID.MatchString(r.Group) {
+			return invalid("请填写正确的 QQ 群号或留空")
+		}
+		return nil
 	}
 	if r.QQ && !qqID.MatchString(r.Group) {
 		return invalid("请填写正确的 QQ 群号")
@@ -195,9 +205,44 @@ func (s *Service) Code(ctx context.Context, uid, cid int64) (string, error) {
 	return code, err
 }
 
+type signupInvite struct {
+	service *Service
+	code    string
+}
+
+var inviteCode = regexp.MustCompile(`^AC-[A-Z2-7]{10}$`)
+
+func (s *Service) WithSignupInvite(ctx context.Context, code string) context.Context {
+	if !inviteCode.MatchString(code) {
+		return ctx
+	}
+	return context.WithValue(ctx, signupInvite{}, signupInvite{s, code})
+}
+
+// Only called after a new account commits, never when an existing user signs in.
+// An expired or invalid invitation must not interrupt registration.
+func BindSignup(ctx context.Context, uid int64) {
+	invite, ok := ctx.Value(signupInvite{}).(signupInvite)
+	if !ok {
+		return
+	}
+	if err := invite.service.bind(ctx, uid, 0, invite.code, true); err != nil && infra.Code(err) >= 500 {
+		slog.ErrorContext(ctx, "campaign signup binding failed", "user_id", uid, "error", err)
+	}
+}
+
 func (s *Service) Bind(ctx context.Context, uid, cid int64, code string) error {
+	return s.bind(ctx, uid, cid, code, false)
+}
+
+func (s *Service) bind(ctx context.Context, uid, cid int64, code string, signup bool) error {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	return s.write(ctx, func(tx *sql.Tx) error {
+		if signup {
+			if err := tx.QueryRowContext(ctx, "SELECT campaign_id FROM campaign_codes WHERE code=$1", code).Scan(&cid); err != nil {
+				return err
+			}
+		}
 		if err := openCampaign(ctx, tx, cid); err != nil {
 			return err
 		}
@@ -219,9 +264,10 @@ func (s *Service) Bind(ctx context.Context, uid, cid int64, code string) error {
 		res, err := tx.ExecContext(ctx, `INSERT INTO campaign_members(campaign_id,user_id,code)
  SELECT a.id,u.id,c.code FROM model_campaigns a JOIN campaign_codes c ON c.campaign_id=a.id
  JOIN users u ON u.id=$2 WHERE a.id=$1 AND c.code=$3 AND c.owner_id<>u.id
+ AND coalesce((a.rules->>'first_recharge')::boolean,false)=$4
  AND u.created_at >= ((a.rules->>'start')::date::timestamp AT TIME ZONE 'Asia/Shanghai')
  AND NOT EXISTS(SELECT 1 FROM payment_orders WHERE user_id=u.id AND order_type='balance' AND paid_at IS NOT NULL)
- ON CONFLICT DO NOTHING`, cid, uid, code)
+ ON CONFLICT DO NOTHING`, cid, uid, code, signup)
 		if err != nil {
 			return err
 		}
@@ -271,7 +317,7 @@ func (s *Service) Review(ctx context.Context, actor, id int64, in Review) error 
 		err := tx.QueryRowContext(ctx, `SELECT m.code,m.pin,m.qq_hash,m.paid >= (a.rules->>'payment')::numeric,
  a.enabled AND coalesce((a.rules->>'valid_to')::date>=(now() AT TIME ZONE 'Asia/Shanghai')::date,true),
  EXISTS(SELECT 1 FROM campaign_members v WHERE v.campaign_id=m.campaign_id AND v.review='approved' AND v.qq_hash=m.qq_hash)
- FROM campaign_members m JOIN model_campaigns a ON m.campaign_id=a.id WHERE m.id=$1 AND m.review='pending'
+ FROM campaign_members m JOIN model_campaigns a ON m.campaign_id=a.id WHERE m.id=$1 AND m.review='pending' AND (a.rules->>'qq')::boolean
  FOR UPDATE OF m FOR SHARE OF a`, id).Scan(&code, &pin, &hash, &paid, &canIssue, &duplicate)
 		if err != nil {
 			return err

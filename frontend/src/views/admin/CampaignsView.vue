@@ -26,7 +26,7 @@
       </select>
       <nav class="flex flex-wrap gap-4 border-b dark:border-dark-700">
         <button
-          v-for="(label, i) in ['邀请配置', '入群核验', '直接发卡', '按码核算', '消费奖励']"
+          v-for="(label, i) in ['邀请配置', firstRecharge ? '邀请记录' : '入群核验', '直接发卡', '按码核算', '消费奖励']"
           :key="i"
           :disabled="busy || (!id && (i === 1 || i === 3))"
           :aria-pressed="tab === i"
@@ -34,7 +34,7 @@
           :class="tab === i ? 'border-primary-500 text-primary-600' : 'border-transparent'"
           @click="switchTab(i)"
         >
-          {{ label }} {{ i === 1 ? '(' + (id ? data.pending : 0) + ')' : '' }}
+          {{ label }} {{ i === 1 && !firstRecharge ? '(' + (id ? data.pending : 0) + ')' : '' }}
         </button>
       </nav>
       <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
@@ -76,7 +76,7 @@
       <CampaignEditor v-else-if="tab === 0" v-model="draft" :busy="busy" @save="save" />
       <div v-else-if="selected && tab === 1" class="grid items-start gap-5 md:grid-cols-5">
         <section class="card space-y-3 p-4 md:col-span-2">
-          <h2 class="font-semibold">{{ keyword ? '搜索结果 · ' + total : '待核验 · ' + data.pending }}</h2>
+          <h2 class="font-semibold">{{ keyword ? '搜索结果 · ' + total : selected.rules.first_recharge ? '受邀好友 · ' + total : '待核验 · ' + data.pending }}</h2>
           <button
             v-for="m in data.members"
             :disabled="busy"
@@ -85,23 +85,25 @@
             :class="review?.id === m.id ? 'border-primary-500 bg-primary-50 dark:bg-dark-700' : ''"
             @click="focus = m.id"
           >
-            <strong>#{{ m.user_id }}</strong> · {{ stage(m, selected.rules) }} {{ m.qq_mask }}<br />
+            <strong>#{{ m.user_id }}</strong> · {{ stage(m, selected.rules) }} {{ firstRecharge ? '' : m.qq_mask }}<br />
             {{ m.code }} · ¥{{ m.paid }}
           </button>
           <p v-if="!data.members.length" role="status">
             <template v-if="keyword">本期没有匹配的绑定记录，请核对受邀人 UID 或活动码。</template>
+            <template v-else-if="selected.rules.first_recharge">暂无受邀好友。</template>
             <template v-else-if="!selected.rules.qq">本期无需入群核验。</template>
             <template v-else>暂无待核验申请。用户生成核验码后才会出现在这里，也可搜索 UID 查看进度。</template>
           </p>
         </section>
         <section v-if="review" class="card space-y-4 p-5 md:col-span-3">
           <h2 class="font-semibold">
-            受邀用户 #{{ review.user_id }}<span v-if="review.qq_mask"> · QQ {{ review.qq_mask }}</span>
+            受邀用户 #{{ review.user_id }}<span v-if="!firstRecharge && review.qq_mask"> · QQ {{ review.qq_mask }}</span>
           </h2>
-          <p>邀请人 #{{ review.owner_id }} · {{ review.code }} · 已实付 ¥{{ review.paid }}</p>
+          <p>邀请人 #{{ review.owner_id }} · {{ review.code }} · {{ firstRecharge ? '首笔计入' : '已实付' }} ¥{{ review.paid }}</p>
           <div v-if="review.review !== 'pending'" class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
             <p v-if="review.reason">退回原因：{{ review.reason }}</p>
-            <p v-if="!selected.rules.qq">本期无需入群核验，实付达标后自动计入邀请。</p>
+            <p v-if="selected.rules.first_recharge">首笔实付满 ¥{{ selected.rules.payment }} 自动发卡 · {{ stage(review, selected.rules) }}</p>
+            <p v-else-if="!selected.rules.qq">本期无需入群核验，实付达标后自动计入邀请。</p>
             <p v-else-if="review.review === 'approved'">入群核验已通过，{{ stage(review, selected.rules) }}。</p>
             <p v-else-if="!selected.enabled">活动已停用，暂时无法提交申请。</p>
             <p v-else-if="today(0) > selected.rules.end">活动已结束，无法再提交申请。</p>
@@ -166,7 +168,7 @@
           ← 返回活动码列表
         </button>
         <button v-else class="btn btn-secondary" :disabled="busy" @click="showEntries('')">
-          查看全部填码明细
+          查看全部绑定明细
         </button>
         <template v-if="!details">
           <div class="overflow-x-auto">
@@ -175,7 +177,7 @@
                 <tr>
                   <th>活动码</th>
                   <th>邀请人</th>
-                  <th>填码</th>
+                  <th>绑定</th>
                   <th>达标</th>
                   <th>达标实付</th>
                   <th>有效发卡</th>
@@ -212,7 +214,7 @@
           <p v-if="!data.codes.length">暂无匹配的活动码</p>
         </template>
         <template v-else>
-          <h2 class="font-semibold">{{ filter || '全部活动码' }} · 填码明细</h2>
+          <h2 class="font-semibold">{{ filter || '全部活动码' }} · 绑定明细</h2>
           <div
             v-for="m in data.members"
             :key="m.id"
@@ -223,7 +225,7 @@
               >¥{{ m.paid }} · {{ stage(m, selected.rules) }} {{ m.reviewed_by ? ' · 操作员 #' + m.reviewed_by : '' }}</span
             >
           </div>
-          <p v-if="!data.members.length">暂无填码记录</p>
+          <p v-if="!data.members.length">暂无绑定记录</p>
         </template>
       </section>
     </main>
@@ -253,15 +255,13 @@ function fresh(): Campaign {
       hours: 24,
       cap: 5,
       days: 30,
-      payment: 60,
-      qq: true,
+      payment: 5,
+      first_recharge: true,
+      qq: false,
       group: '',
       start: today(0),
       end: today(30),
-      tiers: [
-        { people: 1, cards: 1 },
-        { people: 5, cards: 3 },
-      ],
+      tiers: [],
     },
   }
 }
@@ -272,6 +272,7 @@ const id = ref(0),
   busy = ref(false),
   error = ref('')
 const selected = computed(() => data.value.events.find((a) => a.id === id.value))
+const firstRecharge = computed(() => (selected.value || draft.value).rules.first_recharge)
 const filter = ref(''),
   search = ref(''),
   focus = ref(0)
@@ -331,7 +332,8 @@ async function sync(cid: number, options: PageRequest = {}) {
   const current = options.page ?? (reset ? 1 : page.value)
   const term = options.term ?? (reset ? '' : keyword.value)
   const code = options.detailCode ?? (!reset && details.value ? filter.value : undefined)
-  const view = code !== undefined ? 'members' : views[target]
+  const showMembers = target === 1 && data.value.events.find((a) => a.id === cid)?.rules.first_recharge
+  const view = code !== undefined || showMembers ? 'members' : views[target]
   const result = await campaignAPI.admin(cid, view, current, term, code ?? '')
   const changed =
     cid !== id.value || selected.value?.version !== result.events.find((a) => a.id === cid)?.version

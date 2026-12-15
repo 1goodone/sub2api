@@ -8,6 +8,7 @@
       <nav class="flex flex-wrap gap-5 border-b dark:border-dark-700">
         <button
           v-for="(label, i) in ['活动大厅', '邀请好友', '我的卡包']"
+          v-show="i !== 1 || !event?.rules.first_recharge"
           :key="label"
           class="border-b-2 pb-3 font-medium"
           :class="tab === i ? 'border-primary-500 text-primary-600' : 'border-transparent'"
@@ -43,7 +44,29 @@
                   {{ event.rules.start }} 至 {{ event.rules.end }} · {{ event.open ? '进行中' : '未开放' }}
                 </p>
               </header>
-              <template v-if="tab === 0">
+              <template v-if="event.rules.first_recharge">
+                <p class="text-base leading-relaxed">
+                  好友通过链接注册，首充满 <strong>¥{{ event.rules.payment }}</strong>，
+                  你就能获得 <strong>1 张{{ event.rules.pay_percent === 50 ? '半价' : '折扣' }}卡</strong>。
+                </p>
+                <div v-if="event.open" class="space-y-2">
+                  <button class="btn btn-primary w-full sm:w-auto" :disabled="busy" @click="share(event)">
+                    复制邀请链接
+                  </button>
+                  <p v-if="event.code" class="select-all break-all text-xs text-gray-500">{{ inviteLink(event.code) }}</p>
+                </div>
+                <div v-if="member" class="rounded-xl bg-gray-50 p-3 dark:bg-dark-700">
+                  <p>你已通过好友链接注册 · {{ stage(member, event.rules) }}</p>
+                  <RouterLink v-if="event.open && !member.recharged" class="text-primary-600" to="/purchase">
+                    去充值 →
+                  </RouterLink>
+                  <p v-else-if="member.recharged" class="text-sm">首笔计入 ¥{{ member.paid }}</p>
+                </div>
+                <p v-if="event.rules.group" class="text-sm text-gray-500">
+                  交流 QQ 群 {{ event.rules.group }} · 自愿加入，不影响奖励
+                </p>
+              </template>
+              <template v-else-if="tab === 0">
                 <section class="space-y-3">
                   <h3 class="font-semibold">1 填写本期活动邀请码</h3>
                   <p v-if="member">已绑定 {{ member.code }} · {{ stage(member, event.rules) }}</p>
@@ -141,6 +164,8 @@
                   请好友在「活动大厅」填写专属码，实付满 ¥{{ event.rules.payment
                   }}{{ event.rules.qq ? ' 并通过 QQ 群核验' : '' }}。本期活动独立于注册邀请码和推广返利。
                 </p>
+              </template>
+              <template v-if="tab === 1 || event.rules.first_recharge">
                 <h3 class="font-semibold">有效邀请 {{ event.qualified }} 人</h3>
                 <div
                   v-for="item in event.invites"
@@ -169,7 +194,10 @@
                   {{ tier.cards }} 张</strong
                 >
               </div>
-              <small>每档限一次。退款导致人数不足时，该档卡券将暂停。</small>
+              <p v-if="event.rules.first_recharge" class="text-sm leading-relaxed text-gray-500">
+                每位新好友限一次，只看首笔人民币在线余额充值，不累计。退款后实付不足 ¥{{ event.rules.payment }}，对应卡券暂停。
+              </p>
+              <small v-else>每档限一次。退款导致人数不足时，该档卡券将暂停。</small>
             </aside>
           </div>
         </template>
@@ -290,11 +318,27 @@ async function execute(action?: () => Promise<unknown>, message?: string) {
     busy.value = false
   }
 }
+const inviteLink = (code: string) => `${window.location.origin}/register?campaign=${encodeURIComponent(code)}`
+async function share(activity: UserCampaign) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    activity.code ||= await campaignAPI.code(activity.id)
+    if (!activity.code) throw new Error('邀请链接生成失败，请刷新后重试')
+    await copyToClipboard(inviteLink(activity.code), '邀请链接已复制')
+  } catch (e) {
+    error.value = extractApiErrorMessage(e, '邀请链接生成失败，请重试')
+  } finally {
+    busy.value = false
+  }
+}
 function switchTab(i: number) {
   tab.value = i
   confirming.value = 0
 }
 function resetFields() {
+  if (event.value?.rules.first_recharge) tab.value = 0
   code.value = ''
   qq.value = ''
 }

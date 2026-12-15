@@ -16,6 +16,13 @@ func NewCampaignHandler(db *sql.DB) *CampaignHandler {
 	return &CampaignHandler{&campaign.Service{DB: db}}
 }
 
+func (h *CampaignHandler) SignupInvite(c *gin.Context) {
+	if code, err := c.Cookie("campaign_invite"); err == nil {
+		c.Request = c.Request.WithContext(h.service.WithSignupInvite(c.Request.Context(), code))
+	}
+	c.Next()
+}
+
 func campaignActor(c *gin.Context) (int64, bool) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
@@ -85,10 +92,17 @@ func campaignWrite[T any](c *gin.Context, fn func(int64, int64, T) error) {
 	campaignResult(c, gin.H{"ok": true}, fn(uid, id, body))
 }
 func (h *CampaignHandler) Code(c *gin.Context) {
-	campaignWrite(c, func(uid, id int64, _ struct{}) error {
-		_, err := h.service.Code(c.Request.Context(), uid, id)
-		return err
-	})
+	uid, ok := campaignActor(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		response.BadRequest(c, "请求参数有误")
+		return
+	}
+	code, err := h.service.Code(c.Request.Context(), uid, id)
+	campaignResult(c, gin.H{"ok": true, "code": code}, err)
 }
 func (h *CampaignHandler) Bind(c *gin.Context) {
 	campaignWrite(c, func(uid, id int64, input struct {

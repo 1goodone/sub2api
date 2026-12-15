@@ -71,6 +71,9 @@ func RegisterAuthRoutes(
 	// 公开接口
 	auth := v1.Group("/auth")
 	auth.Use(handler.LotteryVisitorContext)
+	if h.Campaign != nil {
+		auth.Use(h.Campaign.SignupInvite)
+	}
 	auth.Use(servermiddleware.BackendModeAuthGuard(settingService))
 	// 认证事件（登录/注册/2FA/token 刷新失败）入审计
 	auth.Use(gin.HandlerFunc(auditLog))

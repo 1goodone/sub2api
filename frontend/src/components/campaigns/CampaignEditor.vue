@@ -19,7 +19,7 @@
           <label>活动结束<input v-model="r.end" :min="r.start" required type="date" class="input" /></label>
         </div>
         <label class="block"
-          >每位好友累计实付门槛（人民币）<input
+          >每位好友{{ r.first_recharge ? '首笔' : '累计' }}实付门槛（人民币）<input
             v-model.number="r.payment"
             class="input"
             required
@@ -28,19 +28,19 @@
             step="0.01"
             type="number"
         /></label>
-        <label class="flex items-center gap-2"
+        <label v-if="!r.first_recharge" class="flex items-center gap-2"
           ><input v-model="r.qq" type="checkbox" />需管理员核验 QQ 群成员身份</label
         >
-        <label v-if="r.qq" class="block"
-          >QQ 群号<input
+        <label v-if="r.qq || r.first_recharge" class="block"
+          >QQ 群号{{ r.first_recharge ? '（选填，自愿加入）' : '' }}<input
             v-model.trim="r.group"
             class="input"
-            required
+            :required="r.qq"
             inputmode="numeric"
             pattern="[1-9][0-9]{4,11}"
             placeholder="用户可见的入群群号"
         /></label>
-        <div class="flex items-center justify-between">
+        <div v-if="!r.first_recharge" class="flex items-center justify-between">
           <strong>阶梯奖励</strong>
           <button
             type="button"
@@ -88,12 +88,18 @@
       <div v-for="(t, i) in r.tiers" :key="i" class="flex justify-between">
         <span>满 {{ t.people }} 人</span><strong>{{ i ? '再' : '' }}送 {{ t.cards }} 张</strong>
       </div>
-      <div class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
+      <p v-if="r.first_recharge" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
+        好友通过链接注册，首笔实付满 ¥{{ r.payment }}，邀请人自动得 1 张卡。每位好友限一次，邀请人数不限。
+      </p>
+      <div v-else class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
         每位邀请人最多 {{ count }} 张 · {{ count * r.hours }} 小时<br />合计减免{{
           r.cap ? '上限 ' + usd(count * r.cap) : '不限额'
         }}
       </div>
-      <p class="text-xs text-gray-500">
+      <p v-if="r.first_recharge" class="text-xs text-gray-500">
+        首笔不足或停用期间到账，后续充值不补算。退款后不足门槛，对应卡券暂停。
+      </p>
+      <p v-else class="text-xs text-gray-500">
         停用期间不计新充值，暂停参与和核验。已发卡和待审申请保留，手动发卡单独核算。
       </p>
     </aside>

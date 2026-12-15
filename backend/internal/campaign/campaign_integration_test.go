@@ -13,7 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/campaign"
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	_ "github.com/lib/pq"
@@ -78,6 +83,77 @@ func TestCampaignLifecycle(t *testing.T) {
 		return id(`INSERT INTO payment_orders(user_id,amount,pay_amount,status,order_type,expires_at,paid_at,completed_at,out_trade_no)
  VALUES($1,100,$2,'COMPLETED','balance',now(),now(),now(),$3) RETURNING id`, uid, amount, fmt.Sprint(time.Now().UnixNano()))
 	}
+	t.Run("signup link and one card per first recharge", func(t *testing.T) {
+		a := campaign.Activity{Enabled: true, Rules: act.Rules}
+		a.Rules.FirstRecharge, a.Rules.Payment = true, 5
+		a.Rules.QQ = true // Stale editor fields must not re-enable reviews.
+		event, err := svc.Save(ctx, a)
+		require.NoError(t, err)
+		link, err := svc.Code(ctx, owner, event)
+		require.NoError(t, err)
+		require.Error(t, svc.Bind(ctx, create(), event, link), "existing users cannot manually join")
+		signup := svc.WithSignupInvite(ctx, link)
+		campaign.BindSignup(signup, owner)
+		count := func() int64 { return id("SELECT count(*) FROM campaign_members WHERE campaign_id=$1", event) }
+		require.Zero(t, count())
+
+		client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+		settings := repository.NewSettingRepository(client)
+		require.NoError(t, settings.Set(ctx, service.SettingKeyRegistrationEnabled, "true"))
+		cfg := &config.Config{}
+		cfg.JWT.Secret = strings.Repeat("t", 32)
+		auth := service.NewAuthService(client, repository.NewUserRepository(client, db), nil, nil, cfg, service.NewSettingService(settings, cfg), nil, nil, nil, nil, nil, nil, nil)
+		register := func(c context.Context) *service.User {
+			_, user, err := auth.Register(c, fmt.Sprintf("first%d@example.com", time.Now().UnixNano()), "test-only-password")
+			require.NoError(t, err)
+			return user
+		}
+		old := register(svc.WithSignupInvite(ctx, "AC-AAAAAAAAAA"))
+		_, _, err = auth.Login(signup, old.Email, "test-only-password")
+		require.NoError(t, err)
+		require.Zero(t, count(), "invalid link and ordinary login")
+		u := register(signup).ID
+		campaign.BindSignup(signup, u)
+		require.Equal(t, int64(1), count())
+		order(u, 4)
+		order(u, 50)
+		require.Equal(t, int64(1), id("SELECT count(*) FROM campaign_members WHERE user_id=$1 AND paid=4.00 AND NOT qualified", u))
+		activeCards := func() int64 { return id("SELECT count(*) FROM model_cards WHERE code=$1 AND NOT revoked", link) }
+		require.Zero(t, activeCards())
+		first, second := create(), create()
+		campaign.BindSignup(signup, first)
+		campaign.BindSignup(signup, second)
+		oid := order(first, 5)
+		order(second, 20)
+		order(first, 50)
+		_, err = db.Exec("UPDATE payment_orders SET status='COMPLETED' WHERE id=$1", oid)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), activeCards())
+		require.Error(t, svc.Submit(ctx, first, event, "1234567"))
+		_, err = db.Exec("UPDATE payment_orders SET status='PARTIALLY_REFUNDED',refund_amount=1 WHERE id=$1", oid)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), activeCards())
+		require.Equal(t, second, id("SELECT m.user_id FROM model_cards c JOIN campaign_members m ON m.id=c.invite_member_id WHERE c.code=$1 AND NOT revoked", link))
+		_, err = db.Exec("UPDATE payment_orders SET status='REFUNDED',refund_amount=amount WHERE id=$1", oid)
+		require.NoError(t, err)
+		order(first, 20)
+		require.Equal(t, int64(2), id("SELECT count(*) FROM model_cards WHERE code=$1", link))
+		require.Equal(t, int64(1), activeCards())
+		paused := create()
+		campaign.BindSignup(signup, paused)
+		a.ID, a.Version, a.Enabled = event, 1, false
+		_, err = svc.Save(ctx, a)
+		require.NoError(t, err)
+		order(paused, 20)
+		campaign.BindSignup(signup, create())
+		require.Equal(t, int64(4), count())
+		a.Version, a.Enabled = 2, true
+		_, err = svc.Save(ctx, a)
+		require.NoError(t, err)
+		order(paused, 20)
+		require.Equal(t, int64(1), activeCards())
+	})
+
 	for i := 1; i <= 6; i++ {
 		u := create()
 		require.NoError(t, svc.Bind(ctx, u, cid, code))

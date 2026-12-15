@@ -28,11 +28,11 @@ func (s *Service) User(ctx context.Context, uid int64) (json.RawMessage, error) 
  'invites',ARRAY(SELECT jsonb_build_object('id',v.id,'qualified',v.qualified,'bound_at',v.bound_at)
  FROM campaign_members v WHERE v.code=c.code ORDER BY v.id DESC LIMIT 50),
  'member',CASE WHEN m.id IS NULL THEN NULL ELSE jsonb_build_object('code',m.code,'paid',m.paid,'review',m.review,
- 'qualified',m.qualified,'reason',m.reason,'pin',m.pin,'qq_mask',m.qq_mask) END)
+ 'qualified',m.qualified,'recharged',m.first_order_id IS NOT NULL,'reason',m.reason,'pin',m.pin,'qq_mask',m.qq_mask) END)
  FROM model_campaigns a LEFT JOIN campaign_codes c ON c.campaign_id=a.id AND c.owner_id=$1
  LEFT JOIN campaign_members m ON m.campaign_id=a.id AND m.user_id=$1
  WHERE a.enabled OR c.code IS NOT NULL OR m.id IS NOT NULL ORDER BY a.id DESC),
- 'cards',ARRAY(SELECT to_jsonb(t)-'issue_key'-'issuer_id'-'manual_spec' FROM model_cards t WHERE user_id=$1 ORDER BY id DESC))`, uid)
+ 'cards',ARRAY(SELECT to_jsonb(t)-'issue_key'-'issuer_id'-'manual_spec'-'invite_member_id' FROM model_cards t WHERE user_id=$1 ORDER BY id DESC))`, uid)
 }
 
 type AdminQuery struct {
@@ -58,7 +58,7 @@ SELECT jsonb_build_object(
 
 const adminMembers = ` || (
  WITH filtered AS NOT MATERIALIZED (
-   SELECT id,user_id,code,campaign_id,paid,review,reason,qq_mask,bound_at,reviewed_by,qualified,qq_hash
+   SELECT id,user_id,code,campaign_id,paid,review,reason,qq_mask,bound_at,reviewed_by,qualified,qq_hash,first_order_id IS NOT NULL AS recharged
    FROM campaign_members WHERE campaign_id=(SELECT id FROM chosen)
      AND ($3='' OR code=$3)
      AND CASE

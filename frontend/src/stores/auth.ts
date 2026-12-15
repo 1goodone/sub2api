@@ -4,6 +4,7 @@
  */
 
 import { defineStore } from 'pinia'
+import { setCampaignInvite } from '@/utils/campaignInvite'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
 import type {
@@ -325,6 +326,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Internal helper function
    */
   function setAuthFromResponse(response: AuthResponse): void {
+    setCampaignInvite()
     authSessionGeneration += 1
     // Store token and user
     token.value = response.access_token
@@ -408,6 +410,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const userData = await refreshUser()
+      setCampaignInvite()
       startAutoRefresh()
 
       // Start proactive token refresh if we have refresh token and expiry info
