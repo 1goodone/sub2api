@@ -1646,7 +1646,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 				map[string]any{"role": "user", "content": "hello"},
 			},
 		}
-		result := extractSystemMessagesFromInput(reqBody, false)
+		result := transformCodexSystemMessages(reqBody, false, false)
 		require.False(t, result)
 		input, ok := reqBody["input"].([]any)
 		require.True(t, ok)
@@ -1662,7 +1662,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 				map[string]any{"role": "user", "content": "hello"},
 			},
 		}
-		result := extractSystemMessagesFromInput(reqBody, false)
+		result := transformCodexSystemMessages(reqBody, false, false)
 		require.True(t, result)
 		input, ok := reqBody["input"].([]any)
 		require.True(t, ok)
@@ -1688,7 +1688,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 				},
 			},
 		}
-		result := extractSystemMessagesFromInput(reqBody, false)
+		result := transformCodexSystemMessages(reqBody, false, false)
 		require.True(t, result)
 		require.Equal(t, "Be helpful.", reqBody["instructions"])
 		input, ok := reqBody["input"].([]any)
@@ -1711,7 +1711,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 				map[string]any{"role": "user", "content": "hi"},
 			},
 		}
-		result := extractSystemMessagesFromInput(reqBody, false)
+		result := transformCodexSystemMessages(reqBody, false, false)
 		require.True(t, result)
 		require.Equal(t, "First.\n\nSecond.", reqBody["instructions"])
 		input, ok := reqBody["input"].([]any)
@@ -1737,7 +1737,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 				map[string]any{"role": "assistant", "content": "Hi there"},
 			},
 		}
-		result := extractSystemMessagesFromInput(reqBody, false)
+		result := transformCodexSystemMessages(reqBody, false, false)
 		require.True(t, result)
 		input, ok := reqBody["input"].([]any)
 		require.True(t, ok)
@@ -1762,7 +1762,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 			},
 			"instructions": "Existing instructions.",
 		}
-		result := extractSystemMessagesFromInput(reqBody, false)
+		result := transformCodexSystemMessages(reqBody, false, false)
 		require.True(t, result)
 		require.Equal(t, "Extracted.\n\nExisting instructions.", reqBody["instructions"])
 		input, ok := reqBody["input"].([]any)
@@ -1789,7 +1789,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 			"instructions": "Existing.",
 		}
 
-		result := extractSystemMessagesFromInput(reqBody, true)
+		result := transformCodexSystemMessages(reqBody, true, false)
 
 		require.True(t, result)
 		require.Equal(t, "First.\n\nSecond and third.\n\nExisting.", reqBody["instructions"])
@@ -1815,7 +1815,7 @@ func TestExtractSystemMessagesFromInput(t *testing.T) {
 			},
 		}
 
-		result := extractSystemMessagesFromInput(reqBody, true)
+		result := transformCodexSystemMessages(reqBody, true, false)
 
 		require.True(t, result)
 		require.Equal(t, "Inspect this image.", reqBody["instructions"])
@@ -2197,5 +2197,34 @@ func TestFilterCodexInput_PreservesReasoningInMixedInput(t *testing.T) {
 			require.Len(t, byType["function_call_output"], 1)
 			require.Equal(t, "fc_1", byType["function_call_output"][0]["call_id"])
 		})
+	}
+}
+
+func TestGPT63PromptPrefixBoundaries(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, key := range []string{"previous_response_id", "conversation"} {
+		req := map[string]any{"model": model, "input": "next", key: "id"}
+		result := applyCodexOAuthTransform(req, false, false)
+		require.NoError(t, result.Error)
+		require.Len(t, req["input"], 1)
+		require.Equal(t, "", req["instructions"])
+	}
+	for _, opts := range []codexOAuthTransformOptions{{IsCompact: true}, {DisableGPT63PromptPrefix: true}} {
+		req := map[string]any{"model": model, "input": "question"}
+		require.NoError(t, applyCodexOAuthTransformWithOptions(req, opts).Error)
+		require.Equal(t, defaultCodexSynthInstructions(model), req["instructions"])
+		require.Len(t, req["input"], 1)
+	}
+	tools := map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{map[string]any{"type": "function", "name": "calc"}}}
+	user := map[string]any{"role": "user", "content": "question"}
+	req := map[string]any{"model": model, "input": []any{tools, user}}
+	for range 2 {
+		require.NoError(t, applyCodexOAuthTransformWithOptions(req, codexOAuthTransformOptions{ResponsesLite: true}).Error)
+		items := req["input"].([]any)
+		require.Len(t, items, 3)
+		require.Equal(t, "additional_tools", items[0].(map[string]any)["type"])
+		require.Equal(t, defaultCodexSynthInstructions(model), items[1].(map[string]any)["content"])
+		require.Equal(t, "question", items[2].(map[string]any)["content"])
+		require.Equal(t, "", req["instructions"])
 	}
 }

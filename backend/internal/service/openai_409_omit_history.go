@@ -1027,8 +1027,15 @@ func prepareOpenAI409OAuthReplay(ctx context.Context, c *gin.Context, body map[s
 	// ChatGPT rejects this output-only metadata. Normalize before freezing the
 	// OAuth representation; the later ordinary transform must be idempotent.
 	normalizeOpenAIOAuthResponsesCompatibilityFields(body)
-	applyInstructions(body)
-	extractSystemMessagesFromInput(body, false)
+	model, _ := body["model"].(string)
+	useInputPrompt := opts.useInputPrompt(model)
+	if useInputPrompt && normalizeOpenAIGPT62Model(model) == "" {
+		// Replay already contains the surviving history. Never synthesize a new prefix.
+		ensureCodexOAuthInstructionsField(body)
+	} else {
+		applyInstructions(body, useInputPrompt)
+	}
+	transformCodexSystemMessages(body, false, useInputPrompt)
 	httpReplay := c != nil && c.Request != nil && c.Request.Method == http.MethodPost && GetOpenAIClientTransport(c) != OpenAIClientTransportWS
 	legacyCall, hasLegacyCall := body["function_call"]
 	if httpReplay {

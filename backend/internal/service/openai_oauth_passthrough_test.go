@@ -2768,11 +2768,17 @@ func TestOpenAIGatewayService_OAuthPassthrough_AllowTimeoutHeadersWhenConfigured
 	require.Empty(t, upstream.lastReq.Header.Get("X-Test"))
 }
 
-func TestForwardGPT62InstructionsCachePrefix(t *testing.T) {
+func TestForwardGPT62AndGPT63InstructionsCachePrefix(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, input, turn, first string
 		passthrough, native             bool
 	}{
+		{"6.3 developer", "gpt-6.3-astra", `[{"role":"developer","content":"stable"},{"role":"user","content":"hello"}]`, "", "stable", false, false},
+		{"6.3 mapped system", "next", `[{"role":"system","content":"stable"},{"role":"user","content":"hello"}]`, "", "stable", false, false},
+		{"6.3 explicit turn", "gpt-6.3-astra", `[{"role":"system","content":"stable"},{"role":"user","content":"hello"}]`, "this turn", "stable", false, false},
+		{"6.3 default", "gpt-6.3-astra", `"hello"`, "", defaultCodexSynthInstructions("gpt-6.3-astra"), false, false},
+		{"6.3 passthrough", "gpt-6.3-astra", `[{"role":"developer","content":"stable"},{"role":"user","content":"hello"}]`, "", "stable", true, false},
+		{"6.3 native", "gpt-6.3-astra", `[{"role":"developer","content":"stable"},{"role":"user","content":"hello"}]`, "", "stable", false, true},
 		{"sol developer", "gpt-6.2-sol", `[{"role":"developer","content":"stable"},{"role":"user","content":"hello"}]`, "", "stable", false, false},
 		{"mapped astra system", "public", `[{"role":"system","content":"stable"},{"role":"user","content":"hello"}]`, "this turn", "stable", false, false},
 		{"astra pro string", "gpt-6.2-astra-pro", `"hello"`, "", defaultCodexSynthInstructions("gpt-6.2-astra"), false, false},
@@ -2784,14 +2790,16 @@ func TestForwardGPT62InstructionsCachePrefix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-			c.Request.Header.Set("User-Agent", "codex_cli_rs/0.98.0")
+			if tc.model != "next" {
+				c.Request.Header.Set("User-Agent", "codex_cli_rs/0.98.0")
+			}
 			upstream := &httpUpstreamRecorder{resp: &http.Response{
 				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
 				Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\ndata: [DONE]\n\n")),
 			}}
 			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
 			acc := &Account{ID: 12, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
-				Credentials: map[string]any{"access_token": "test", "model_mapping": map[string]any{"public": "gpt-6.2-astra"}},
+				Credentials: map[string]any{"access_token": "test", "model_mapping": map[string]any{"public": "gpt-6.2-astra", "next": "gpt-6.3-astra"}},
 				Extra:       map[string]any{"openai_passthrough": tc.passthrough, "openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeOff},
 			}
 			if tc.model == "legacy-codex" {
@@ -2811,7 +2819,7 @@ func TestForwardGPT62InstructionsCachePrefix(t *testing.T) {
 			_, err := svc.Forward(context.Background(), c, acc, []byte(req+"}"))
 			require.NoError(t, err)
 			wire := gjson.ParseBytes(upstream.lastBody)
-			require.Equal(t, tc.turn, wire.Get("instructions").String())
+			require.True(t, tc.turn == wire.Get("instructions").String(), "unexpected instructions length %d", len(wire.Get("instructions").String()))
 			require.Equal(t, "developer", wire.Get("input.0.role").String())
 			require.Equal(t, tc.first, wire.Get("input.0.content").String())
 			require.Equal(t, "hello", wire.Get("input.1.content").String())
@@ -2821,6 +2829,9 @@ func TestForwardGPT62InstructionsCachePrefix(t *testing.T) {
 			}
 			if tc.model == "legacy-codex" {
 				require.Equal(t, "gpt-6.2-sol", wire.Get("model").String())
+			}
+			if tc.model == "next" {
+				require.Equal(t, "gpt-6.3-astra", wire.Get("model").String())
 			}
 			if tc.model == "public" {
 				require.Equal(t, "gpt-6.2-astra", wire.Get("model").String())

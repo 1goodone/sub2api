@@ -351,6 +351,8 @@ gateway:
   #
   # 注意：开启后会影响所有客户端的行为（不仅限于 VS Code / Codex CLI），请谨慎开启。
   force_codex_cli: false
+  # Restore legacy GPT-6.3 Codex instructions placement for rollback.
+  disable_gpt63_prompt_prefix: false
   # Codex outbound header self-check JSONL (routing-hint / identity). Default off; never blocks requests.
   openai_codex_outbound_diagnostics:
     enabled: false

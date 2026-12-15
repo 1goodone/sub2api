@@ -90,7 +90,18 @@ type codexTransformResult struct {
 	Error           error
 }
 
+func (s *OpenAIGatewayService) disableGPT63PromptPrefix() bool {
+	return s != nil && s.cfg != nil && s.cfg.Gateway.DisableGPT63PromptPrefix
+}
+
+// Keep prompt semantics separate from model normalization and pricing.
+func (opts codexOAuthTransformOptions) useInputPrompt(model string) bool {
+	return normalizeOpenAIGPT62Model(model) != "" ||
+		(!opts.IsCompact && !opts.DisableGPT63PromptPrefix && openai.IsGPT63AstraModelSpelling(model))
+}
+
 type codexOAuthTransformOptions struct {
+	DisableGPT63PromptPrefix            bool
 	IsCodexCLI                          bool
 	IsCompact                           bool
 	SkipDefaultInstructions             bool
@@ -275,7 +286,8 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 	// callers must also keep the guidance in input as developer (notably
 	// Responses JSON object mode), while Chat Completions compatibility can
 	// omit text-only messages after promoting them losslessly.
-	if extractSystemMessagesFromInput(reqBody, opts.OmitPromotedSystemMessagesFromInput) {
+	useInputPrompt := opts.useInputPrompt(normalizedModel)
+	if transformCodexSystemMessages(reqBody, opts.OmitPromotedSystemMessagesFromInput, useInputPrompt) {
 		result.Modified = true
 	}
 
@@ -322,7 +334,7 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 	}
 
 	// String input has now been normalized to a message list.
-	if !opts.SkipDefaultInstructions && applyInstructions(reqBody) {
+	if !opts.SkipDefaultInstructions && applyInstructions(reqBody, useInputPrompt) {
 		result.Modified = true
 	}
 	if isCodexSparkModel(normalizedModel) && applyCodexSparkImageUnsupportedInstructions(reqBody) {
@@ -1292,19 +1304,18 @@ func extractTextFromContent(content any) string {
 	}
 }
 
-// extractSystemMessagesFromInput scans input for role=="system" and mirrors
+// transformCodexSystemMessages keeps system messages in place for prefix-aware models.
+// For legacy models it mirrors
 // their text into reqBody["instructions"]. By default it maps those items to
 // developer so Responses JSON mode can still see JSON instructions in input.
 // When omitPromoted is true, text-only items are removed after their content is
 // losslessly promoted; mixed or malformed content is retained as developer.
-func extractSystemMessagesFromInput(reqBody map[string]any, omitPromoted bool) bool {
+func transformCodexSystemMessages(reqBody map[string]any, omitPromoted, keepInInput bool) bool {
 	input, ok := reqBody["input"].([]any)
 	if !ok || len(input) == 0 {
 		return false
 	}
 
-	model, _ := reqBody["model"].(string)
-	keepInInput := normalizeOpenAIGPT62Model(model) != ""
 	var systemTexts []string
 	filteredInput := make([]any, 0, len(input))
 	modified := false
@@ -1316,7 +1327,7 @@ func extractSystemMessagesFromInput(reqBody map[string]any, omitPromoted bool) b
 		}
 
 		if keepInInput {
-			// GPT-6.2 treats top-level instructions as turn-scoped. Keep the
+			// Prefix-aware models treat top-level instructions as turn-scoped. Keep the
 			// original message order, including mixed and structured content.
 			m["role"] = "developer"
 			filteredInput = append(filteredInput, item)
@@ -1492,28 +1503,50 @@ func applyCodexClientMetadata(reqBody map[string]any, account *Account) bool {
 	}
 }
 
-// applyInstructions supplies missing Codex guidance. On GPT-6.2 only input
-// messages form a reusable prefix; top-level instructions belong to this turn.
-func applyInstructions(reqBody map[string]any) bool {
+// applyInstructions supplies missing guidance after input normalization.
+func applyInstructions(reqBody map[string]any, useInputPrompt bool) bool {
 	if !isInstructionsEmpty(reqBody) {
 		return false
 	}
 	model, _ := reqBody["model"].(string)
-	if normalizeOpenAIGPT62Model(model) != "" {
+	if useInputPrompt {
 		_, wasString := reqBody["instructions"].(string)
 		ensureCodexOAuthInstructionsField(reqBody)
 		input, _ := reqBody["input"].([]any)
 		if len(input) == 0 || reqBody["previous_response_id"] != nil || reqBody["conversation"] != nil {
 			return !wasString
 		}
-		for _, item := range input {
+		insertAt := 0
+		astra63 := openai.IsGPT63AstraModelSpelling(model)
+		hasUser := false
+		for i, item := range input {
 			msg, _ := item.(map[string]any)
+			if astra63 {
+				// Lite tool declarations can carry role=developer. They must stay
+				// in place and do not supply instructions.
+				kind, _ := msg["type"].(string)
+				if kind == "additional_tools" && i == insertAt {
+					insertAt++
+				}
+				if kind != "" && kind != "message" {
+					continue
+				}
+				if msg["role"] == "user" {
+					hasUser = true
+				}
+			}
 			if msg["role"] == "developer" || msg["role"] == "system" {
 				return !wasString
 			}
 		}
+		if astra63 && !hasUser {
+			return !wasString
+		}
 		prefix := map[string]any{"type": "message", "role": "developer", "content": defaultCodexSynthInstructions(model)}
-		reqBody["input"] = append([]any{prefix}, input...)
+		withPrefix := make([]any, 0, len(input)+1)
+		withPrefix = append(withPrefix, input[:insertAt]...)
+		withPrefix = append(withPrefix, prefix)
+		reqBody["input"] = append(withPrefix, input[insertAt:]...)
 		return true
 	}
 	reqBody["instructions"] = defaultCodexSynthInstructions(model)
