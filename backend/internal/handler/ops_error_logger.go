@@ -2196,7 +2196,7 @@ func inferStreamFailureStatus(_ *gin.Context, parsed parsedOpsError) int {
 		return parsed.StatusCode
 	}
 	switch strings.TrimSpace(parsed.Code) {
-	case "rate_limit_exceeded":
+	case "rate_limit_exceeded", gatewayConcurrencyLimitCode, gatewayQueueFullCode, apiKeyQueueFullCode, apiKeyQueueTimeoutCode:
 		return http.StatusTooManyRequests
 	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy":
 		return http.StatusForbidden

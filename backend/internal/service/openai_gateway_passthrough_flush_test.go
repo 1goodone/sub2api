@@ -104,6 +104,26 @@ func runPassthroughFlushTest(
 	return result, recorder, writer, err
 }
 
+func TestOpenAIStreamingPassthroughHeartbeatAfterOutput(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	go func() {
+		defer writer.Close()
+		_, _ = io.WriteString(writer, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n")
+		time.Sleep(2300 * time.Millisecond)
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}()
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{StreamKeepaliveInterval: 1}}}
+	resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: reader}
+	_, err := svc.handleStreamingResponsePassthrough(c.Request.Context(), resp, c, &Account{ID: 1}, time.Now(), "", "")
+	require.NoError(t, err)
+	require.Contains(t, rec.Body.String(), "\"hello\"}\n\n:\n\n")
+	require.True(t, strings.HasSuffix(rec.Body.String(), "data: [DONE]\n\n"))
+}
+
 func TestOpenAIStreamingPassthroughFlushesAtCompleteEventBoundaries(t *testing.T) {
 	firstEvent := "event: response.output_text.delta\n" +
 		"id: event-1\n" +
@@ -280,9 +300,9 @@ func TestOpenAIStreamingPassthroughScannerErrorFlushesWrittenResidual(t *testing
 	}, -1)
 
 	require.ErrorIs(t, err, readErr)
-	wantBody := string(upstream) + "\n"
-	require.Equal(t, wantBody, recorder.Body.String())
-	require.Equal(t, []int{len(wantBody)}, writer.flushBodyLengths)
+	require.True(t, strings.HasPrefix(recorder.Body.String(), string(upstream)+"\n\nevent: response.failed\n"))
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: response.failed"))
+	require.Equal(t, []int{recorder.Body.Len()}, writer.flushBodyLengths)
 }
 
 func TestOpenAIStreamingPassthroughNamespaceRestoreErrorFlushesWrittenResidualOnce(t *testing.T) {
@@ -301,8 +321,9 @@ func TestOpenAIStreamingPassthroughNamespaceRestoreErrorFlushesWrittenResidualOn
 	)
 
 	require.ErrorContains(t, err, "restore OpenAI passthrough namespace response")
-	require.Equal(t, writtenPrefix, recorder.Body.String())
-	require.Equal(t, []int{len(writtenPrefix)}, writer.flushBodyLengths)
+	require.True(t, strings.HasPrefix(recorder.Body.String(), writtenPrefix+"\nevent: response.failed\n"))
+	require.NotContains(t, recorder.Body.String(), "not-written")
+	require.Equal(t, []int{recorder.Body.Len()}, writer.flushBodyLengths)
 }
 
 func TestOpenAIStreamingPassthroughBlankWriteFailureDoesNotFlushAndStillDrainsUsage(t *testing.T) {

@@ -534,6 +534,11 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 
 	// Determine if ping is needed (streaming + ping format defined)
 	needPing := isStream && h.pingFormat != ""
+	// A comment commits HTTP 200. Keep short Responses admission failures
+	// retryable as HTTP 429 until the first upstream attempt.
+	if needPing && timeout <= maxConcurrencyWait && !*streamStarted && !c.Writer.Written() && inboundIsResponses(c) {
+		needPing = false
+	}
 
 	var flusher http.Flusher
 	if needPing {

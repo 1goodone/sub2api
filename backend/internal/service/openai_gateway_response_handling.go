@@ -385,6 +385,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		eventShouldFlush = false
 		deliveryObservation.discard()
 	}
+	var createdAtStamper responsesCreatedAtStamper
+	var nextSequence int64
 	sendErrorEvent := func(code string, message ...string) {
 		if errorEventSent || clientDisconnected || failureDelivered {
 			return
@@ -398,11 +400,19 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		// Responses error events use top-level code/message/param fields. A nested
 		// Chat Completions error envelope loses the classification in strict clients.
 		payload := `{"type":"error","sequence_number":0,"code":` + strconv.Quote(code) + `,"message":` + strconv.Quote(text) + `,"param":null}`
-		if err := flushBuffered(); err != nil {
-			clientDisconnected = true
-			return
+		if pendingBytes() > 0 {
+			if err := flushBuffered(); err != nil {
+				clientDisconnected = true
+				return
+			}
 		}
-		if _, err := writePendingString("data: " + payload + "\n\n"); err != nil {
+		frame := "data: " + payload + "\n\n"
+		if code == OpenAIUpstreamStreamReadErrorCode {
+			frame = "\nevent: error\n" + frame
+		} else if strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/responses") {
+			frame = openAIStreamFailureFrame(responseID, originalModel, createdAtStamper.Value(), nextSequence, code, text)
+		}
+		if _, err := writePendingString(frame); err != nil {
 			clientDisconnected = true
 			return
 		}
@@ -423,7 +433,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}()
 
 	needModelReplace := originalModel != mappedModel
-	var createdAtStamper responsesCreatedAtStamper
 	streamOutputAccumulator := apicompat.NewBufferedResponseAccumulator()
 	streamDoneItems := newResponsesStreamOutputItems()
 	streamImageOutputs := make([]json.RawMessage, 0, 1)
@@ -496,8 +505,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		flushPending("Client disconnected during final flush, returning collected usage")
 		if !sawTerminalEvent {
-			if pluginEarlyCommitted && !clientDisconnected {
-				sendErrorEvent("incomplete_response", "Upstream stream ended before completion")
+			if !clientDisconnected && c.Request.Context().Err() == nil {
+				sendErrorEvent(OpenAIWSSSEIncompleteCode, openAIWSSSEIncompleteMessage)
 			}
 			if openAIStreamClientOutputStarted(c, clientOutputStarted) && !clientDisconnected {
 				s.recordOpenAIProxyStreamDisconnect(account, errors.New("stream ended before terminal event"), upstreamRequestID)
@@ -581,7 +590,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete after disconnect: %w", scanErr), true
 		}
 		s.recordOpenAIProxyStreamDisconnect(account, scanErr, upstreamRequestID)
-		sendErrorEvent("stream_read_error")
+		code, message := classifyOpenAIUpstreamStreamReadError(scanErr)
+		sendErrorEvent(code, message)
 		return resultWithUsage(), fmt.Errorf("stream read error: %w", scanErr), true
 	}
 	processSSELineRaw := func(line string, queueDrained bool) {
@@ -599,6 +609,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		// Extract data from SSE line (supports both "data: " and "data:" formats)
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
+			if seq := gjson.GetBytes(dataBytes, "sequence_number"); seq.Type == gjson.Number && seq.Int() >= nextSequence {
+				nextSequence = seq.Int() + 1
+			}
 			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
 			hadFirstResponse := firstTokenMs != nil
 			observeStreamFirstResponse(&firstTokenMs, firstResponseEnabled, startTime, data, eventType)
@@ -1073,6 +1086,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if streamEarlyErr != nil {
 				return resultWithUsage(), streamEarlyErr
 			}
+			if terminalSuccessful && documentScanner.Text() == "" && !sawFailedEvent {
+				return finalizeStream()
+			}
 		}
 		if result, err, done := handleScanErr(documentScanner.Err()); done {
 			return result, err
@@ -1146,6 +1162,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			markEventProcessed(ev)
 			if streamEarlyErr != nil {
 				return resultWithUsage(), streamEarlyErr
+			}
+			if terminalSuccessful && ev.line == "" && !sawFailedEvent {
+				_ = resp.Body.Close()
+				return finalizeStream()
 			}
 
 		case <-intervalCh:
@@ -2232,6 +2252,13 @@ func extractOpenAISSEErrorMessage(payload []byte) string {
 		}
 	}
 	return sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(payload)))
+}
+
+// A read can fail between the data line and its blank delimiter. Never
+// concatenate the failure payload with a partially written SSE event.
+func openAIStreamFailureFrame(id, model string, created, seq int64, code, message string) string {
+	source, _ := json.Marshal(gin.H{"sequence_number": seq, "error": gin.H{"type": "server_error", "code": code}})
+	return "\n" + buildOpenAIResponseFailedSSE(id, model, created, source, message)
 }
 
 // buildOpenAIResponseFailedSSE synthesizes the response.failed terminal for a

@@ -2318,6 +2318,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 	// Passthrough leaves upstream events untouched; the tracker only learns the
 	// upstream created_at so a synthesized response.failed matches the stream.
 	var createdAtTracker responsesCreatedAtStamper
+	var nextSequence int64
 	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
 	// pendingLines 在首个可见输出前保留前导事件，确保无输出失败仍可安全 failover。
 	pendingLines := make([]string, 0, 8)
@@ -2384,8 +2385,10 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 	}
 	defer flushPendingOutput()
 	defer func() {
-		if pluginEarlyCommitted && !sawTerminalEvent && !sawDone && !failureDelivered && !clientDisconnected && c.Request.Context().Err() == nil {
-			if _, err := fmt.Fprint(w, buildOpenAIResponseFailedSSE(responseID, originalModel, createdAtTracker.Value(), nil, "Upstream stream ended before completion")); err == nil {
+		if (pluginEarlyCommitted || clientOutputStarted) && !sawTerminalEvent && !sawDone && !failureDelivered && !clientDisconnected && c.Request.Context().Err() == nil {
+			stopKeepalive()
+			if _, err := fmt.Fprint(w, openAIStreamFailureFrame(responseID, originalModel, createdAtTracker.Value(), nextSequence, OpenAIWSSSEIncompleteCode, openAIWSSSEIncompleteMessage)); err == nil {
+				flushPending = false
 				if FlushGatewayResponse(w) == nil {
 					requesttiming.SSEEventFlushed(ctx)
 				}
@@ -2461,7 +2464,28 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 		}
 	}
 
-	for documentScanner.Next(upstreamReadCtx, streamInterval, nil, nil) {
+	// The pre-output keepalive stops at the first delta. Continue on the
+	// scanner's writer goroutine during long gaps between complete events.
+	var heartbeatCh <-chan time.Time
+	var beatInterval time.Duration
+	if s.cfg != nil && s.cfg.Gateway.StreamKeepaliveInterval > 0 {
+		beatInterval = time.Duration(s.cfg.Gateway.StreamKeepaliveInterval) * time.Second
+		ticker := time.NewTicker(beatInterval)
+		defer ticker.Stop()
+		heartbeatCh = ticker.C
+	}
+	var lastWrite time.Time
+	heartbeat := func() {
+		if !clientOutputStarted || clientDisconnected || failureDelivered || sawTerminalEvent || sawDone ||
+			pluginEventOpen || flushPending || time.Since(lastWrite) < beatInterval || c.Request.Context().Err() != nil {
+			return
+		}
+		if _, err := io.WriteString(w, ":\n\n"); err != nil || FlushGatewayResponse(w) != nil {
+			clientDisconnected = true
+		}
+		lastWrite = time.Now()
+	}
+	for documentScanner.Next(upstreamReadCtx, streamInterval, heartbeatCh, heartbeat) {
 		line := documentScanner.Text()
 		pluginEventOpen = line != ""
 		if _, dataLine := extractOpenAISSEDataLine(line); !dataLine {
@@ -2512,6 +2536,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 			}
 			eventType := effectiveOpenAISSEEventType(dataBytes, rawEventType)
 			createdAtTracker.Observe(dataBytes, eventType)
+			if seq := gjson.GetBytes(dataBytes, "sequence_number"); seq.Type == gjson.Number && seq.Int() >= nextSequence {
+				nextSequence = seq.Int() + 1
+			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
 			}
@@ -2754,6 +2781,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 				clientOutputStarted = true
 				flushPending = true
 				if line == "" {
+					lastWrite = time.Now()
 					flushPendingOutput()
 				}
 			}
@@ -2761,6 +2789,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 		if line == "" && responseFailedPending {
 			responseFailedPending = false
 			failureDelivered = true
+		}
+		if line == "" && terminalSuccessful && !sawFailedEvent {
+			break
 		}
 	}
 	if pluginEarlyCommitted && pluginEventOpen {
@@ -2791,7 +2822,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 			// does not authorize replay, account cooldown or a fabricated success.
 			stopKeepalive()
 			if !clientDisconnected {
-				_, writeErr := fmt.Fprint(w, buildOpenAIResponseFailedSSE(responseID, originalModel, createdAtTracker.Value(), nil, "Upstream stream timed out"))
+				_, writeErr := fmt.Fprint(w, openAIStreamFailureFrame(responseID, originalModel, createdAtTracker.Value(), nextSequence, "stream_timeout", "Upstream stream timed out"))
 				if writeErr == nil {
 					if err := FlushGatewayResponse(w); err != nil {
 						clientDisconnected = true

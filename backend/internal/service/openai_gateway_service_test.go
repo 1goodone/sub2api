@@ -2476,6 +2476,25 @@ func TestOpenAIStreamingClientDisconnectDrainsUpstreamUsage(t *testing.T) {
 }
 
 func TestOpenAIStreamingMissingTerminalEventReturnsIncompleteError(t *testing.T) {
+	for _, pass := range []bool{false, true} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/responses", nil)
+		body := "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":7,\"delta\":\"partial\",\"output_index\":0}\n\n"
+		resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+		svc := &OpenAIGatewayService{cfg: &config.Config{}}
+		var err error
+		if pass {
+			_, err = svc.handleStreamingResponsePassthrough(c.Request.Context(), resp, c, &Account{ID: 1}, time.Now(), "model", "model")
+		} else {
+			_, err = svc.handleStreamingResponse(c.Request.Context(), resp, c, &Account{ID: 1}, time.Now(), "model", "model")
+		}
+		require.ErrorContains(t, err, "missing terminal event")
+		require.Equal(t, 1, strings.Count(rec.Body.String(), "\"type\":\"response.failed\""), "pass=%v body=%s", pass, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "\"sequence_number\":8")
+		require.Contains(t, rec.Body.String(), "upstream_stream_incomplete")
+		require.True(t, IsResponseCommitted(c))
+	}
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{

@@ -412,6 +412,18 @@ func TestAcquireUserSlotWithWait_RequestCancelDecrementsWaitQueue(t *testing.T) 
 }
 
 func TestWaitForSlotWithPingTimeout_TimeoutAndStreamPing(t *testing.T) {
+	t.Run("responses_queue_preserves_429", func(t *testing.T) {
+		cache := &helperConcurrencyCacheStub{accountSeq: []bool{false, false}}
+		helper := NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatComment, 5*time.Millisecond)
+		c, rec := newHelperTestContext(http.MethodPost, "/v1/responses")
+		started := false
+		_, err := helper.waitForSlotWithPingTimeout(c, "account", 101, 2, 60*time.Millisecond, true, &started, true)
+		require.Error(t, err)
+		(&OpenAIGatewayHandler{}).handleConcurrencyError(c, err, "account", started)
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.Contains(t, rec.Body.String(), gatewayConcurrencyLimitCode)
+		require.NotContains(t, rec.Body.String(), "response.failed")
+	})
 	cache := &helperConcurrencyCacheStub{
 		accountSeq: []bool{false, false, false},
 	}
